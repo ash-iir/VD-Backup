@@ -1,9 +1,9 @@
 {
-  "version": "v1.19",
-  "versionCode": 11900,
-  "zipUrl": "https://github.com/VD171/VD-Backup/releases/download/v1.19/VD-Backup-v1.19-universal-full.zip",
+  "version": "v1.19.1",
+  "versionCode": 11901,
+  "zipUrl": "https://github.com/VD171/VD-Backup/releases/download/v1.19.1/VD-Backup-v1.19.1-universal-full.zip",
   "changelog": "https://raw.githubusercontent.com/VD171/VD-Backup/main/CHANGELOG.md",
-  "notes": "#42 metadata privacy: encrypted backups now seal all of their metadata (permissions, app label/icon, file list, sizes, SELinux contexts), stay portable, and still list instantly. A Show details button reveals the sealed metadata with the passphrase, without restoring. The same sealing covers the special, folder and /data/adb backups (and their file index). The flashless update check now fails gracefully when offline or already running.",
-  "size": 267105507,
-  "sha256": "44b89635c9e31c16f748c40e8c8a322ed93da79f8c492c0a37a24c973f16acb4"
+  "notes": "Binary refresh: the bundled, pre-compiled upstream tools (rclone, restic, tar, ...) were updated to their latest versions. No app or feature changes from the previous release; per-binary source and SHA-256 are in bin/<abi>/PROVENANCE.json (see docs/BINARIES.md).",
+  "size": 266661444,
+  "sha256": "2fd26585718985b1c68f8045c019de70d9c84b66c003b115c3b8c6277d88418d"
 }
