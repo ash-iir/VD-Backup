@@ -328,7 +328,7 @@ relaunch_thawed() {
 }
 cleanup() {
   _release_wakelock; verifier_restore; relaunch_thawed
-  rm -f "$LOGS/$OPID.pid"; [ -n "$OPID" ] && rm -rf "$STATE/staging/"*"$OPID"* 2>/dev/null
+  rm -f "$LOGS/$OPID.pid"; [ -n "$OPID" ] && rm -rf "$STATE/staging/"*".$OPID" "$STATE/staging/"*".$OPID."* 2>/dev/null   # .<opid>[.*] only: op-1-12 must not reap op-1-123's files
   [ -n "${_STAGEROOT:-}" ] && _stage_free "$_STAGEROOT"   # opaque remote-only build staging
   # VDLU apply-busy: our pid file is gone now; drop the marker only if no OTHER op is still live, so a
   # concurrent/auto backup keeps the updater deferred until the last one ends (a dead op's pid self-heals).
@@ -871,12 +871,18 @@ valid_pkg() { case "$1" in ''|null|.*|*[!A-Za-z0-9._]*) return 1 ;; esac; }
 decomp() { case "$1" in
   *.tar.gz*) "$GZIP" -dc "$1" ;; *.tar.lz4*) "$ZSTD" -dq --format=lz4 -c "$1" ;;
   *.tar.zst*) "$ZSTD" -dqc "$1" ;; *.tar*) cat "$1" ;; *) "$ZSTD" -dqc "$1" ;; esac; }
+# same, for a stream on stdin (decrypted age output); $1 only picks the codec.
+decomp_in() { case "$1" in
+  *.tar.gz*) "$GZIP" -dc ;; *.tar.lz4*) "$ZSTD" -dq --format=lz4 -c ;;
+  *.tar.zst*) "$ZSTD" -dqc ;; *) cat ;; esac; }
 
 # Anti-path-traversal guard. Restore extracts tar archives AS ROOT, so a tampered
 # backup/import/special archive must never escape its target dir. scan_members reads
 # a tar listing on stdin and returns non-zero if any member is an absolute path or
-# holds a ".." component; archive_safe lists an archive (decrypting/decompressing by
-# encryption flag + filename) and returns 0 only when every member is contained.
+# holds a ".." component; list_safe lists a tar stream on stdin and also fails when tar
+# fails or lists nothing (wrong passphrase, unreadable or empty archive); archive_safe
+# lists an archive (decrypting/decompressing by encryption flag + filename) and returns
+# 0 only when it is readable and every member is contained.
 # Callers run this BEFORE the destructive wipe + extraction and abort on failure.
 scan_members() {
   # an EMPTY listing is NOT safe: a wrong age passphrase (or a corrupt/truncated archive)
@@ -889,13 +895,20 @@ scan_members() {
   done
   [ "$_seen" = 1 ]
 }
+list_safe() {
+  _ls="$(exec_ns "$TAR" -t 2>/dev/null)" || return 1
+  [ -n "$_ls" ] || return 1
+  # here-doc, not printf: under mksh printf is external, so a large listing hit ARG_MAX,
+  # printf failed and scan_members read nothing and passed the archive unchecked
+  scan_members <<LSEOF
+$_ls
+LSEOF
+}
 archive_safe() {   # <archive> <enc:none|age|age-scrypt>; 0 = safe, 1 = unsafe
   { case "$2" in
-      age|age-scrypt) dec_age "$1" | { case "$1" in
-          *.tar.gz*) "$GZIP" -dc ;; *.tar.lz4*) "$ZSTD" -dq --format=lz4 -c ;;
-          *.tar.zst*) "$ZSTD" -dqc ;; *) cat ;; esac; } ;;
+      age|age-scrypt) dec_age "$1" | decomp_in "$1" ;;
       *) decomp "$1" ;;
-    esac; } | exec_ns "$TAR" -t 2>/dev/null | scan_members
+    esac; } | list_safe
 }
 
 # media_own [-R] <path>: create <path> and give it the ownership + SELinux context
@@ -2312,7 +2325,7 @@ do_import_neo() {
       # anti-traversal: reject a tampered archive BEFORE the wipe (decrypted temp has
       # no suffix, so decompress by $ext, not by filename).
       if ! { case "$ext" in *.zst) "$ZSTD" -dqc "$src" ;; *.gz) "$GZIP" -dc "$src" ;; *) cat "$src" ;; esac; } \
-           | exec_ns "$TAR" -t 2>/dev/null | scan_members; then
+           | list_safe; then
         [ "$src" != "$f" ] && rm -f "$src"
         audit "import-neo unsafe archive $1 $PKG"; finish false ERR_UNSAFE_ARCHIVE; return 1; fi
       exec_ns rm -rf "$2" 2>/dev/null                 # faithful: wipe then extract (migration)
@@ -2643,12 +2656,7 @@ do_special_restore() {
     archive_safe "$REF/$arc" "$_senc" || { audit "special-restore unsafe archive $cat:$arc"; finish false ERR_UNSAFE_ARCHIVE; return; }
     exec_ns rm -rf "$src" 2>/dev/null
     mkdir -p "$parent"
-    # the encrypted archive must be decompressed from the dec_age STREAM (stdin): `decomp "$arc"`
-    # reads a bare relative name from cwd (nonexistent) and ignores the pipe, extracting nothing
-    # after the wipe. Decompress by $arc's suffix off stdin (same inline codec as path/adb restore).
-    if [ "$enc" = age-scrypt ]; then dec_age "$REF/$arc" | { case "$arc" in
-        *.tar.gz*) "$GZIP" -dc ;; *.tar.lz4*) "$ZSTD" -dq --format=lz4 -c ;;
-        *.tar.zst*) "$ZSTD" -dqc ;; *) cat ;; esac; } | exec_ns "$TAR" $TARX -x -C "$parent" 2>/dev/null
+    if [ "$enc" = age-scrypt ]; then dec_age "$REF/$arc" | decomp_in "$arc" | exec_ns "$TAR" $TARX -x -C "$parent" 2>/dev/null
     else decomp "$REF/$arc" | exec_ns "$TAR" $TARX -x -C "$parent" 2>/dev/null; fi
     [ $? -eq 0 ] || { audit "special-restore extract failed $cat:$arc"; finish false ERR_RESTORE; return; }
     exec_ns restorecon -R "$src" 2>/dev/null
