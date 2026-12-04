@@ -41,6 +41,7 @@ Fixes:
 - A Neo Backup import that cannot decrypt an APK or a data archive now stops and asks for the password again instead of skipping the item and reporting success.
 - Cleaning up after one operation no longer removes the temporary files of another operation running at the same time.
 - Listing restic snapshots on a REST server with a login keeps the credentials out of the process arguments, as adding the destination already did.
+- The README and documentation screenshots now show the New interface, in every language.
 - The New interface gets every Classic dialog and option added since v1.20 (Install source, restore as a system app, mounted system apps, SSAID, users per scheduled job, New folder in the picker).
 
 ## v1.22

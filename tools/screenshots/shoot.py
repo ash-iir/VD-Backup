@@ -37,8 +37,9 @@
 #     UI starts calling a new one.
 #
 #  Usage:
-#     python3 tools/screenshots/shoot.py            # all 22 languages
+#     python3 tools/screenshots/shoot.py            # all 22 languages, New interface
 #     python3 tools/screenshots/shoot.py pt en ar   # only the given codes
+#     python3 tools/screenshots/shoot.py --classic  # the Classic interface instead
 #  Requires: python3-playwright + a system Google Chrome/Chromium.
 # ======================================================================
 
@@ -66,6 +67,8 @@ SCREENS = [
     ("settings", "top", "settings"),
     ("log", "top", "activitylog"),
 ]
+# the same six screens in the New interface (next/index.html): its own tab names
+NEXT_TABS = {("apps", "top"): "home", ("apps", "list"): "apps"}
 VIEWPORT = {"width": 412, "height": 915}
 SCALE = 3
 
@@ -235,26 +238,39 @@ def serve(directory):
 
 def main(argv):
     langs = [a for a in argv[1:] if a in LANGS] or LANGS
+    # The README shows the New interface (opt-in in the app, Classic stays the default);
+    # --classic captures the Classic one instead.
+    ui = "classic" if "--classic" in argv[1:] else "next"
     version = module_version()
     fixtures = build_fixtures(version)
+    if ui == "next":
+        import shoot_ui_next   # richer fixtures (every backup kind) and the ui config key
+        fixtures = shoot_ui_next.extra_fixtures(fixtures, ui)
     fix_json = json.dumps(fixtures, ensure_ascii=False)
     httpd, port = serve(WEBROOT)
-    base = "http://127.0.0.1:%d/index.html" % port
+    base = "http://127.0.0.1:%d/%s" % (port, "next/index.html" if ui == "next" else "index.html")
     total = 0
     with sync_playwright() as pw:
-        browser = pw.chromium.launch(channel="chrome", headless=True,
-                                     args=["--force-color-profile=srgb"])
+        try:   # the runner's Google Chrome; else the Playwright-bundled Chromium
+            browser = pw.chromium.launch(channel="chrome", headless=True,
+                                         args=["--force-color-profile=srgb"])
+        except Exception:
+            browser = pw.chromium.launch(headless=True, args=["--force-color-profile=srgb"])
         try:
             for lang in langs:
                 ctx = browser.new_context(viewport=VIEWPORT, device_scale_factor=SCALE,
                                           locale=lang)
                 page = ctx.new_page()
                 page.add_init_script(MOCK_JS % (fix_json, lang))
+                page.add_init_script("try{localStorage.setItem('vdb_theme','dark');"
+                                     "localStorage.setItem('vdb_ui','%s')}catch(e){}" % ui)
                 page.goto(base, wait_until="networkidle")
-                page.wait_for_timeout(600)   # let boot() + helper microtasks settle
+                page.wait_for_timeout(2500 if ui == "next" else 600)   # let boot() + helper microtasks settle
                 outlang = os.path.join(OUTDIR, lang)
                 os.makedirs(outlang, exist_ok=True)
                 for tab, scroll, name in SCREENS:
+                    if ui == "next":
+                        tab = NEXT_TABS.get((tab, scroll), tab)
                     page.evaluate("(t) => { if (typeof navTab === 'function') navTab(t); "
                                   "else if (typeof switchTab === 'function') switchTab(t); }", tab)
                     page.wait_for_timeout(450)
@@ -268,8 +284,8 @@ def main(argv):
         finally:
             browser.close()
     httpd.shutdown()
-    print("done: %d PNGs (%d langs) at version %s -> %s" %
-          (total, len(langs), version, OUTDIR))
+    print("done: %d PNGs (%d langs, %s interface) at version %s -> %s" %
+          (total, len(langs), ui, version, OUTDIR))
 
 
 if __name__ == "__main__":
