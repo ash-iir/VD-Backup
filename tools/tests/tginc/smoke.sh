@@ -53,6 +53,26 @@ mkapp "$T/b3"; tgi_backup "$T/b3" "com.example.chat__20261203T000000Z_1.vdbi.tar
 D=$(( $(uploaded) - U2 )); ok "backup 3 after index loss uploaded $D bytes"
 [ "$D" -lt 2000000 ] || fail "index rebuild did not dedup ($D bytes)"
 
+# split packs + split snapshot (parts smaller than a pack) still restore; a dotfile survives
+TG_PART_MB=1; TG_PAR=2
+head -c 3000000 /dev/urandom > "$T/live/media/Media/BIG.mp4"
+mkapp "$T/b3s"; echo hidden > "$T/b3s/.note"
+tgi_backup "$T/b3s" "com.example.chat__20261203T120000Z_1.vdbi.tar" || fail "backup split"
+grep -q 'vdbp.tar.zst.part' "$MOCK_STORE/idx" || fail "no split pack was made"
+ids="$(grep 'com.example.chat__20261203T120000Z_1.vdbi.tar' "$MOCK_STORE/idx" | cut -f1 | tr '\n' ',' | sed 's/,$//')"
+OPID=rs; tgi_get "$ids" "$T/snap3s" || fail "get split snapshot"
+tgi_restore "$T/snap3s" "$T/r3s" || fail "restore split"
+for f in "$T/b3s"/* "$T/b3s/.note"; do cmp -s "$f" "$T/r3s/$(basename "$f")" || fail "split restore differs $(basename "$f")"; done
+ok "split packs + dotfile restore"
+TG_PART_MB=256; TG_PAR=3
+
+# a codec smuggled into a snapshot is refused
+mkdir -p "$T/evil"; ( cd "$T/evil" && "$ZSTD" -dqc "$T/snap1" | tar -xf - )
+sed -i '1s/ zstd:10$/ zstd:-filelist=\/etc\/passwd/' "$T/evil/r/data.tar.zst.r"
+( cd "$T/evil" && tar -cf - . | "$ZSTD" -q > "$T/evil.snap" )
+OPID=re; tgi_restore "$T/evil.snap" "$T/revil" && fail "bad codec accepted"
+ok "bad codec refused"
+
 # retention keep=1 + GC: only the newest snapshot stays and it still restores
 echo '{"tg_inc_keep":1,"tg_inc_gc_grace_s":0}' > "$T/config.json"
 mkapp "$T/b4"; tgi_backup "$T/b4" "com.example.chat__20261204T000000Z_1.vdbi.tar" || fail "backup 4"

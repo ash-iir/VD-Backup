@@ -1035,7 +1035,7 @@ TGBIN="$(bin_or mtproto-store)"
 TG_STATE="$SECRETS/telegram"
 # TG_LABEL (the app label, set before an upload) rides in the caption metadata as "label", so the
 # Telegram list can show the app name; mtproto-store builds without it just ignore the variable.
-tg_cmd() { MTPROTO_STORE_TAG=VDB MTPROTO_STORE_STATE="$TG_STATE" MTPROTO_STORE_LABEL="${TG_LABEL:-}" "$TGBIN" "$@" 2>/dev/null; }
+tg_cmd() { MTPROTO_STORE_TAG=VDB MTPROTO_STORE_STATE="$TG_STATE" MTPROTO_STORE_LABEL="${TG_LABEL:-}" "$TGBIN" "$@" 2>/dev/null </dev/null; }
 tg_ok() { printf '%s' "$1" | "$JQ" -e '.ok==true' >/dev/null 2>&1; }
 # check-auth returns ok:true even with no session, with a boolean .is_auth (and user/channel
 # only once logged in). The real auth gate is .is_auth==true, not .ok. (Verified against the
@@ -1335,9 +1335,11 @@ transfer_full() {
             # rest (tginc.sh). Folder backups (TGNAME) keep the single-archive format below.
             if [ -z "${TGNAME:-}" ] && command -v tgi_backup >/dev/null 2>&1 && tgi_enabled; then
               TG_LABEL=""; [ -n "${LABEL:-}" ] && [ "$LABEL" != "$PKG" ] && TG_LABEL="$LABEL"
-              tgi_backup "$DEST" "${PKG}__${TS}_${VC}.vdbi.tar" \
-                || { audit "telegram incremental upload failed $PKG"; finish false ERR_TRANSFER; return 1; }
-              return 0
+              tgi_backup "$DEST" "${PKG}__${TS}_${VC}.vdbi.tar"; _tgir=$?
+              [ "$_tgir" = 0 ] && return 0
+              # 2 = this backup does not fit the incremental format (subdirs, odd names): send it whole
+              [ "$_tgir" = 2 ] || { audit "telegram incremental upload failed $PKG"; finish false ERR_TRANSFER; return 1; }
+              audit "telegram incremental not applicable, full upload $PKG"
             fi
             # Telegram stores by message-id, not path: pack the whole backup dir into ONE
             # self-describing archive (name encodes pkg/timestamp/versioncode) so list-remote

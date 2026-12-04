@@ -59,13 +59,17 @@ tgi_conf() {
 tgi_log() { command -v audit >/dev/null 2>&1 && audit "tginc: $*"; :; }
 tgi_hex64() { case "$1" in *[!0-9a-f]*) return 1 ;; esac; [ "${#1}" = 64 ]; }
 tgi_ids_ok() { case "$1" in ''|,*|*,|*,,*|*[!0-9,]*) return 1 ;; esac; }
+tgi_codec_ok() { case "$1" in none|gzip|lz4|zstd) return 0 ;; zstd:[1-9]|zstd:1[0-9]|zstd:2[0-2]) return 0 ;; esac; return 1; }
+tgi_codec_ext() { case "$1" in *.tar.gz) echo gzip ;; *.tar.lz4) echo lz4 ;; *.tar.zst) echo zstd ;; *) echo none ;; esac; }
 tgi_name_ok() { case "$1" in ''|.|..|*/*|*[!A-Za-z0-9._-]*) return 1 ;; esac; }
 
 # list-remote -> <w>/remote.json (+ <w>/live: every message id, one per line)
 tgi_remote() {
   tg_cmd list-remote > "$1/remote.json"
   "$JQ" -e '.ok==true and (.backups|type)=="array"' "$1/remote.json" >/dev/null 2>&1 || return 1
-  "$JQ" -r '.backups[].message_id|tostring' "$1/remote.json" | sort -u > "$1/live"
+  # live = message ids of pack messages only, so an id reused by any other message (another
+  # channel after a switch, a full backup) never makes a dead index entry look alive
+  "$JQ" -r '.backups[] | select((.name // "") | test("^vdbp_.*\\.vdbp\\.tar\\.zst(\\.part[0-9]{3}of[0-9]{3})?$")) | .message_id|tostring' "$1/remote.json" | sort -u > "$1/live"
 }
 # complete snapshots (parts folded, like helper.sh telegram-list): "<name> <ids>" per line
 tgi_snaps() {
@@ -93,7 +97,7 @@ tgi_get() {
   case "$1" in
     *,*) _gd="$2.d"; rm -rf "$_gd"; mkdir -p "$_gd"
          printf '%s\n' "$1" | tr ',' '\n' > "$_gd/refs"; _gn="$(grep -c . "$_gd/refs")"
-         tg_par_run down "$_gd" "$_gn" || { rm -rf "$_gd"; return 1; }
+         ( tg_par_run down "$_gd" "$_gn" ) || { rm -rf "$_gd"; return 1; }
          _gi=1; : > "$2"
          while [ "$_gi" -le "$_gn" ]; do cat "$_gd/p$_gi" >> "$2" || { rm -rf "$_gd"; return 1; }; _gi=$((_gi + 1)); done
          rm -rf "$_gd" ;;
@@ -106,6 +110,8 @@ tgi_get() {
 tgi_untar() {   # <tarfile> <dir>
   _ul="$("$TAR" -t -f "$1" 2>/dev/null)" || return 1
   [ -n "$_ul" ] || return 1
+  # only regular files and directories (no links/devices that could point outside)
+  "$TAR" -t -v -f "$1" 2>/dev/null | cut -c1 | grep -q -v '^[-d]$' && return 1
   while IFS= read -r _um; do
     _um="${_um#./}"; [ -z "$_um" ] && continue
     case "$_um" in */*/*/*) return 1 ;; esac
@@ -118,13 +124,14 @@ UEOF
   mkdir -p "$2" && "$TAR" -x -f "$1" -C "$2" 2>/dev/null
 }
 # snapshot map for <ids> -> <out> (cache, else download the snapshot)
-tgi_map() {
-  tgi_ids_ok "$1" || return 1
-  mkdir -p "$TGI_MAPS"
-  if [ -s "$TGI_MAPS/$1.tsv" ]; then cp "$TGI_MAPS/$1.tsv" "$2"; return; fi
+tgi_map() {   # <ids> <out> <snapshot name>
+  tgi_ids_ok "$1" && tgi_name_ok "$3" || return 1
+  mkdir -p "$TGI_MAPS"; _mk="$TGI_MAPS/$1_$3.tsv"
+  if [ -s "$_mk" ]; then cp "$_mk" "$2"; return; fi
   _mw="$STATE/staging/tgim.$OPID"; rm -rf "$_mw"; mkdir -p "$_mw"
   tgi_get "$1" "$_mw/s.zst" && "$ZSTD" -dqc "$_mw/s.zst" > "$_mw/s.tar" && tgi_untar "$_mw/s.tar" "$_mw/x" \
-    && [ -f "$_mw/x/map.tsv" ] && cp "$_mw/x/map.tsv" "$TGI_MAPS/$1.tsv" && cp "$_mw/x/map.tsv" "$2"
+    && [ -f "$_mw/x/map.tsv" ] && [ "$("$JQ" -r '.name // empty' "$_mw/x/meta.json" 2>/dev/null)" = "$3" ] \
+    && cp "$_mw/x/map.tsv" "$_mk" && cp "$_mw/x/map.tsv" "$2"
   _mr=$?; rm -rf "$_mw"; return $_mr
 }
 
@@ -132,6 +139,8 @@ tgi_map() {
 tgi_index_sync() {   # <w>
   mkdir -p "$TGI_DIR" "$TGI_MAPS"; chmod 700 "$TGI_DIR" 2>/dev/null
   [ -f "$TGI_IDX" ] || : > "$TGI_IDX"
+  # a line cut short (power loss mid-append) or garbage is dropped, never trusted as "known"
+  grep -E '^[0-9a-f]{64} [0-9]+(,[0-9]+)*;$' "$TGI_IDX" > "$1/idx.ok"; mv -f "$1/idx.ok" "$TGI_IDX"
   : > "$1/dead"
   cut -d' ' -f2 "$TGI_IDX" | sort -u | while IFS= read -r _ip; do
     _ip="${_ip%;}"; [ -n "$_ip" ] || continue
@@ -140,7 +149,7 @@ tgi_index_sync() {   # <w>
   if [ -s "$1/dead" ]; then grep -v -F -f "$1/dead" "$TGI_IDX" > "$1/idx.new"; mv -f "$1/idx.new" "$TGI_IDX"; fi
   if [ ! -s "$TGI_IDX" ]; then
     tgi_snaps "$1" | while read -r _sn _si; do
-      tgi_map "$_si" "$1/m.tsv" && cat "$1/m.tsv" >> "$1/idx.rb"
+      tgi_map "$_si" "$1/m.tsv" "$_sn" && cat "$1/m.tsv" >> "$1/idx.rb"
     done
     if [ -s "$1/idx.rb" ]; then
       : > "$1/rb.ok"
@@ -158,11 +167,12 @@ tgi_index_sync() {   # <w>
 # ---- packing ----
 tgi_pack_flush() {   # <w>; upload the pending pack (if any) and index its chunks
   [ -n "$(ls "$1/pk" 2>/dev/null)" ] || return 0
-  _pn="vdbp_$(date -u +%Y%m%dT%H%M%SZ)_$(tr -dc 'a-z0-9' </dev/urandom 2>/dev/null | head -c 10).vdbp.tar.zst"
+  _pn="vdbp_$(date -u +%Y%m%dT%H%M%SZ)_$(tr -dc 'a-z0-9' </dev/urandom 2>/dev/null | head -c 10)"
+  case "$_pn" in *_) _pn="${_pn}p$$x${TGI_PKN:-0}" ;; esac; TGI_PKN=$(( ${TGI_PKN:-0} + 1 )); _pn="$_pn.vdbp.tar.zst"
   rm -rf "$1/up"; mkdir -p "$1/up"
   "$TAR" -C "$1/pk" -c -f - . | "$ZSTD" -q -3 > "$1/up/$_pn" || return 1
-  TG_LABEL=""; TG_IDS=""
-  tg_upload "$1/up" "$_pn" || { tgi_log "pack upload failed"; return 1; }
+  TG_IDS="$( TG_LABEL=""; tg_upload "$1/up" "$_pn" >/dev/null 2>&1 && printf '%s' "$TG_IDS" )"
+  [ -n "$TG_IDS" ] || { tgi_log "pack upload failed"; return 1; }
   tgi_ids_ok "$TG_IDS" || return 1
   ls "$1/pk" | while IFS= read -r _ph; do printf '%s %s;\n' "$_ph" "$TG_IDS"; done >> "$TGI_IDX"
   printf '%s\n' "$TG_IDS" >> "$1/newpacks"
@@ -172,20 +182,24 @@ tgi_pack_flush() {   # <w>; upload the pending pack (if any) and index its chunk
 tgi_take_chunks() {   # <w> <recipe>
   ls "$1/ck" 2>/dev/null | grep -q . || return 0
   ( cd "$1/ck" && sha256sum c.* ) > "$1/ck.sum" || return 1
-  cut -d' ' -f1 "$1/ck.sum" | grep -v -x -F -f "$1/known" > "$1/ck.new" 2>/dev/null
-  [ -s "$1/known" ] || cut -d' ' -f1 "$1/ck.sum" > "$1/ck.new"
+  # new = not in the index/known list (one grep for the whole member), marked as files
+  rm -rf "$1/nw"; mkdir -p "$1/nw"
+  if [ -s "$1/known" ]; then cut -d' ' -f1 "$1/ck.sum" | sort -u | grep -v -x -F -f "$1/known" > "$1/ck.new" 2>/dev/null
+  else cut -d' ' -f1 "$1/ck.sum" | sort -u > "$1/ck.new"; fi
+  ( cd "$1/nw" && xargs touch < "$1/ck.new" ) 2>/dev/null
   while read -r _ch _cf; do
-    _cf="${_cf#\*}"
+    _cf="${_cf#\*}"; tgi_hex64 "$_ch" || return 1
     printf 'C %s\n' "$_ch" >> "$2"; printf '%s\n' "$_ch" >> "$1/refs"
-    if [ -s "$1/ck.new" ] && [ ! -f "$1/pk/$_ch" ] && grep -qx "$_ch" "$1/ck.new"; then
+    if [ -f "$1/nw/$_ch" ]; then
+      rm -f "$1/nw/$_ch"
       _cs="$(stat -c %s "$1/ck/$_cf")"
       mv "$1/ck/$_cf" "$1/pk/$_ch" || return 1
-      printf '%s\n' "$_ch" >> "$1/known"; grep -vx "$_ch" "$1/ck.new" > "$1/ck.n2"; mv -f "$1/ck.n2" "$1/ck.new"
+      printf '%s\n' "$_ch" >> "$1/known"
       TGI_PKB=$((TGI_PKB + (_cs + 1023) / 1024))
       if [ "$TGI_PKB" -ge $((TGI_PACK_MB * 1024)) ]; then tgi_pack_flush "$1" || return 1; fi
     fi
   done < "$1/ck.sum"
-  rm -rf "$1/ck"; mkdir -p "$1/ck"
+  rm -rf "$1/ck" "$1/nw"; mkdir -p "$1/ck"
 }
 
 # cut one backup file into its recipe + literal bytes
@@ -201,12 +215,13 @@ tgi_file() {   # <w> <file> <name> <comp>
   if [ "$_fk" = raw ]; then
     _fs="$(stat -c %s "$_ff")"; _fh="$(sha256sum "$_ff" | cut -d' ' -f1)"
     printf 'H %s %s raw -\n' "$_fh" "$_fs" > "$_fr"
-    if [ "$_fs" -lt "$TGI_SMALL" ] 2>/dev/null; then cp "$_ff" "$_fl"; printf 'W\n' >> "$_fr"
+    if [ "${#_fs}" -le 5 ] && [ "$_fs" -lt "$TGI_SMALL" ]; then cp "$_ff" "$_fl"; printf 'W\n' >> "$_fr"
     else split -b "${TGI_CHUNK_KB}k" -a 6 "$_ff" "$_fw/ck/c." || return 1; tgi_take_chunks "$_fw" "$_fr" || return 1; fi
     rm -f "$_fw/u.tar" "$_fw/u.lst"; return 0
   fi
   _fs="$(stat -c %s "$_fw/u.tar")"; _fh="$(sha256sum "$_fw/u.tar" | cut -d' ' -f1)"
-  printf 'H %s %s tar %s\n' "$_fh" "$_fs" "${_fc:-zstd}" > "$_fr"
+  tgi_codec_ok "$_fc" || _fc="$(tgi_codec_ext "$_fn")"
+  printf 'H %s %s tar %s\n' "$_fh" "$_fs" "$_fc" > "$_fr"
   # plan: "L <blk> <nblk>" literal region, "D <blk> <nblk>" chunked data region (512-byte blocks)
   "$JQ" -R -r -n --argjson fsz "$_fs" --argjson small "$TGI_SMALL" '
     [inputs | capture("^block (?<b>[0-9]+): (?<p>\\S+)(\\s+(?<o>\\S+)\\s+(?<s>\\S+))?") ] as $rows
@@ -218,8 +233,12 @@ tgi_file() {   # <w> <file> <name> <comp>
           | (if $i + 1 < ($m|length) then $m[$i+1].b else $eof end) as $e
           | ($e - $x.b) as $span
           | ([(($x.s + 511) / 512 | floor), $span] | min) as $d
-          | ({t:"L", b:$x.b, n:($span - $d)}),
-            (if $d * 512 >= $small then {t:"D", b:($e - $d), n:$d} else {t:"L", b:($e - $d), n:$d} end)),
+          | ([$d, $span - 1] | min | if . < 0 then 0 else . end) as $d
+          # data sits right after the member header block (ustar/gnu/pax: -R names the real
+          # header, so a pax extended header of the NEXT member trails this span as literal)
+          | ({t:"L", b:$x.b, n:1}),
+            (if $d * 512 >= $small then {t:"D", b:($x.b + 1), n:$d} else {t:"L", b:($x.b + 1), n:$d} end),
+            ({t:"L", b:($x.b + 1 + $d), n:($span - 1 - $d)})),
         {t:"L", b:$eof, n:($tot - $eof)} ]
     | map(select(.n > 0))
     | reduce .[] as $s ([]; if (length > 0) and (.[-1].t == "L") and ($s.t == "L") and (.[-1].b + .[-1].n == $s.b)
@@ -245,16 +264,37 @@ tgi_file() {   # <w> <file> <name> <comp>
 # one incremental run at a time per device (the index and GC are shared); a lock left by a
 # dead process is taken over
 tgi_lock() {
-  mkdir -p "$TGI_DIR"; _lw=0
+  mkdir -p "$TGI_DIR"; TGI_LOCKMODE=""
+  if command -v flock >/dev/null 2>&1; then
+    # flock: released by the kernel when the holder dies, so there is no stale-lock case
+    exec 9>"$TGI_DIR/lock.f" && flock -w 1800 9 && { TGI_LOCKMODE=flock; return 0; }
+    exec 9>&- 2>/dev/null; return 1
+  fi
+  # fallback: mkdir lock holding a pid file. A stale one (dead pid, or no pid after 2 min) is
+  # renamed away atomically by the one waiter whose rename wins, re-checked after the rename so a
+  # fresh lock taken in between is put back untouched.
+  _lw=0
   while ! mkdir "$TGI_DIR/lock" 2>/dev/null; do
-    _lp="$(cat "$TGI_DIR/lock/pid" 2>/dev/null)"
-    if [ -n "$_lp" ] && ! kill -0 "$_lp" 2>/dev/null; then rm -rf "$TGI_DIR/lock"; continue; fi
+    _lp="$(cat "$TGI_DIR/lock/pid" 2>/dev/null)"; _lst=0
+    if [ -n "$_lp" ]; then kill -0 "$_lp" 2>/dev/null || _lst=1
+    else
+      _lm="$(stat -c %Y "$TGI_DIR/lock" 2>/dev/null)"; _ln="$(date +%s)"
+      [ -n "$_lm" ] && [ $((_ln - _lm)) -gt 120 ] && _lst=1
+    fi
+    if [ "$_lst" = 1 ] && mv "$TGI_DIR/lock" "$TGI_DIR/lock.dead.$$" 2>/dev/null; then
+      _lp2="$(cat "$TGI_DIR/lock.dead.$$/pid" 2>/dev/null)"
+      if [ -n "$_lp2" ] && [ "$_lp2" != "$_lp" ] && kill -0 "$_lp2" 2>/dev/null; then
+        mv "$TGI_DIR/lock.dead.$$" "$TGI_DIR/lock" 2>/dev/null || rm -rf "$TGI_DIR/lock.dead.$$"
+      else rm -rf "$TGI_DIR/lock.dead.$$"; fi
+      continue
+    fi
     [ "$_lw" -ge 360 ] && return 1
     sleep 5; _lw=$((_lw + 1))
   done
-  echo $$ > "$TGI_DIR/lock/pid"
+  echo $$ > "$TGI_DIR/lock/pid.$$" && mv -f "$TGI_DIR/lock/pid.$$" "$TGI_DIR/lock/pid"
+  TGI_LOCKMODE=dir
 }
-tgi_unlock() { rm -rf "$TGI_DIR/lock"; }
+tgi_unlock() { case "$TGI_LOCKMODE" in flock) exec 9>&- ;; dir) rm -rf "$TGI_DIR/lock" ;; esac; TGI_LOCKMODE=""; }
 
 # ---- backup ----
 # <dest dir> <snapshot name>; 0 = snapshot stored
@@ -265,6 +305,7 @@ tgi_backup() {
 }
 tgi_backup_locked() {
   tgi_conf
+  tgi_name_ok "$2" || return 2
   _bd="$1"; _bn="$2"
   _bw="$STATE/staging/tgi.$OPID"; rm -rf "$_bw"; mkdir -p "$_bw/snap/r" "$_bw/snap/l" "$_bw/pk" "$_bw/ck" "$_bw/out"
   chmod 700 "$_bw"
@@ -272,8 +313,9 @@ tgi_backup_locked() {
   tgi_remote "$_bw" || { tgi_log "list-remote failed"; rm -rf "$_bw"; return 1; }
   tgi_index_sync "$_bw"
   for _bf in "$_bd"/* "$_bd"/.[!.]*; do
-    [ -f "$_bf" ] || continue
-    _bb="${_bf##*/}"; tgi_name_ok "$_bb" || continue
+    [ -e "$_bf" ] || [ -L "$_bf" ] || continue
+    _bb="${_bf##*/}"
+    { [ -f "$_bf" ] && [ ! -L "$_bf" ] && tgi_name_ok "$_bb"; } || { tgi_log "not incremental-safe: $_bb"; rm -rf "$_bw"; return 2; }
     _bc="$("$JQ" -r --arg a "$_bb" '[.items[]? | select(.archive==$a) | .compression][0] // empty' "$_bd/manifest.json" 2>/dev/null)"
     tgi_file "$_bw" "$_bf" "$_bb" "$_bc" || { tgi_log "chunking failed $_bb"; rm -rf "$_bw"; return 1; }
   done
@@ -287,9 +329,9 @@ tgi_backup_locked() {
   "$JQ" -n --arg f "$TGI_FMT" --arg n "$_bn" --argjson ck "$TGI_CHUNK_KB" --arg at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
     --argjson nc "$(grep -c . "$_bw/refs.u")" '{format:$f, name:$n, chunk_kb:$ck, chunks:$nc, created_at:$at}' > "$_bw/snap/meta.json"
   "$TAR" -C "$_bw/snap" -c -f - . | "$ZSTD" -q -9 > "$_bw/out/$_bn" || { rm -rf "$_bw"; return 1; }
-  TG_IDS=""
-  tg_upload "$_bw/out" "$_bn" || { tgi_log "snapshot upload failed $_bn"; rm -rf "$_bw"; return 1; }
-  tgi_ids_ok "$TG_IDS" && { mkdir -p "$TGI_MAPS"; cp "$_bw/snap/map.tsv" "$TGI_MAPS/$TG_IDS.tsv"; }
+  TG_IDS="$( tg_upload "$_bw/out" "$_bn" >/dev/null 2>&1 && printf '%s' "$TG_IDS" )"
+  [ -n "$TG_IDS" ] || { tgi_log "snapshot upload failed $_bn"; rm -rf "$_bw"; return 1; }
+  tgi_ids_ok "$TG_IDS" && { mkdir -p "$TGI_MAPS"; cp "$_bw/snap/map.tsv" "$TGI_MAPS/${TG_IDS}_$_bn.tsv"; }
   tgi_log "snapshot $_bn stored: $(grep -c . "$_bw/refs.u") chunks, $(grep -c . "$_bw/newpacks") new pack(s)"
   tgi_gc "$_bw" || tgi_log "gc skipped"
   rm -rf "$_bw"; return 0
@@ -318,14 +360,14 @@ tgi_gc() {   # <w>
     if [ -s "$_gw/sdel" ]; then
       cut -d' ' -f2 "$_gw/sdel" | tr ',' '\n' > "$_gw/sdel.ids"
       tgi_del "$_gw/sdel.ids" || return 1
-      cut -d' ' -f2 "$_gw/sdel" | while IFS= read -r _gx; do rm -f "$TGI_MAPS/$_gx.tsv"; done
+      while read -r _gxn _gx; do rm -f "$TGI_MAPS/${_gx}_$_gxn.tsv"; done < "$_gw/sdel"
       grep -v -x -F -f "$_gw/sdel" "$_gw/snaps" > "$_gw/snaps.k"; mv -f "$_gw/snaps.k" "$_gw/snaps"
       tgi_log "retention removed $(grep -c . "$_gw/sdel") snapshot(s)"
     fi
   fi
   : > "$_gw/ref"; : > "$_gw/gcfail"
   while read -r _gs _gi; do
-    if tgi_map "$_gi" "$_gw/gm.tsv"; then cut -d' ' -f2 "$_gw/gm.tsv" | tr -d ';' | tr ',' '\n' >> "$_gw/ref"
+    if tgi_map "$_gi" "$_gw/gm.tsv" "$_gs"; then cut -d' ' -f2 "$_gw/gm.tsv" | tr -d ';' | tr ',' '\n' >> "$_gw/ref"
     else : > "$_gw/gcfail"; fi
   done < "$_gw/snaps"
   [ -s "$_gw/gcfail" ] && { tgi_log "gc: a snapshot map is unreadable, keeping all packs"; return 1; }
@@ -341,7 +383,7 @@ tgi_gc() {   # <w>
   # forget cached maps of snapshots that are gone
   for _gm in "$TGI_MAPS"/*.tsv; do
     [ -f "$_gm" ] || continue; _gk="${_gm##*/}"; _gk="${_gk%.tsv}"
-    grep -q " $_gk\$" "$_gw/snaps" || rm -f "$_gm"
+    grep -q -x -F "${_gk#*_} ${_gk%%_*}" "$_gw/snaps" || rm -f "$_gm"
   done
   return 0
 }
@@ -353,7 +395,7 @@ tgi_restore() {
   _rw="$STATE/staging/tgir.$OPID"; rm -rf "$_rw"; mkdir -p "$_rw/c"; chmod 700 "$_rw"
   "$ZSTD" -dqc "$_rs" > "$_rw/s.tar" && tgi_untar "$_rw/s.tar" "$_rw/s" || { rm -rf "$_rw"; return 1; }
   [ -f "$_rw/s/map.tsv" ] && [ "$("$JQ" -r '.format // empty' "$_rw/s/meta.json" 2>/dev/null)" = "$TGI_FMT" ] || { rm -rf "$_rw"; return 1; }
-  cat "$_rw/s/r/"*.r 2>/dev/null | sed -n 's/^C //p' | sort -u > "$_rw/need"
+  cat "$_rw/s/r/"*.r "$_rw/s/r/".[!.]*.r 2>/dev/null | sed -n 's/^C //p' | sort -u > "$_rw/need"
   if [ -s "$_rw/need" ]; then
     sed 's/$/ /' "$_rw/need" > "$_rw/need.p"
     grep -F -f "$_rw/need.p" "$_rw/s/map.tsv" > "$_rw/nmap"
@@ -368,12 +410,13 @@ tgi_restore() {
     done < "$_rw/npacks"
   fi
   mkdir -p "$_rd"; : > "$_rw/fix"
-  for _rr in "$_rw/s/r/"*.r; do
+  for _rr in "$_rw/s/r/"*.r "$_rw/s/r/".[!.]*.r; do
     [ -f "$_rr" ] || continue
     _rf="${_rr##*/}"; _rf="${_rf%.r}"; tgi_name_ok "$_rf" || { rm -rf "$_rw"; return 1; }
     _rl="$_rw/s/l/$_rf.l"
     read -r _rh _rsha _rsz _rk _rc < "$_rr"
     [ "$_rh" = H ] && tgi_hex64 "$_rsha" || { rm -rf "$_rw"; return 1; }
+    case "$_rk" in raw) : ;; tar) tgi_codec_ok "$_rc" || { tgi_log "restore: bad codec"; rm -rf "$_rw"; return 1; } ;; *) rm -rf "$_rw"; return 1 ;; esac
     sed 1d "$_rr" | while read -r _ro _ra _rb; do
       case "$_ro" in
         C) tgi_hex64 "$_ra" && cat "$_rw/c/$_ra" || exit 1 ;;
