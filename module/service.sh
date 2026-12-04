@@ -87,6 +87,15 @@ if [ -f "$MODDIR/vdlu/update.sh" ]; then
   fi
   # migrate already-seeded configs (seed-if-missing above only covers fresh installs): add the
   # apply-busy key so the mid-op deferral activates fleet-wide after an upgrade, not just new installs.
+  # fork feed migration (same rule as customize.sh): only the exact upstream VD171 source moves to
+  # this build's config.default source; a hand-set source is never touched.
+  if [ -f "$VDLU_DIR/config" ] && [ -f "$MODDIR/vdlu/config.default" ]; then
+    _newsrc="$(sed -n 's/^source=//p' "$MODDIR/vdlu/config.default" | tail -n1)"
+    _cursrc="$(sed -n 's/^source=//p' "$VDLU_DIR/config" | tail -n1 | tr -d '\r')"
+    if [ -n "$_newsrc" ] && [ "${_cursrc%/}" = "https://vd171.github.io/VD-Modules/VD-Backup" ]; then
+      sed -i "s#^source=.*#source=$_newsrc#" "$VDLU_DIR/config"
+    fi
+  fi
   if [ -f "$VDLU_DIR/config" ] && ! grep -q '^apply_busy_file=' "$VDLU_DIR/config" 2>/dev/null; then
     printf 'apply_busy_file=%s/apply.busy\n' "$STATE_DIR" >> "$VDLU_DIR/config"
   fi

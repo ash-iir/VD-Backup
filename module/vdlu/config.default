@@ -1,6 +1,6 @@
 auto_on_webui_open=1
 auto_on_reboot=1
-source=https://vd171.github.io/VD-Modules/VD-Backup
+source=https://ash-iir.github.io/VD-Backup
 channel=stable
 profile=hardened
 allow_metered=0

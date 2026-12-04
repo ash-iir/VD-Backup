@@ -4,4 +4,4 @@ version=v1.23
 versionCode=102300
 author=VD171
 description=Full app and data backup & restore.
-updateJson=https://raw.githubusercontent.com/VD171/VD-Backup/main/module/update.json
+updateJson=https://raw.githubusercontent.com/ash-iir/VD-Backup/main/module/update.json

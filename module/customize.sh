@@ -161,6 +161,20 @@ if [ ! -f "$STATE_DIR/vdlu/config" ] && [ -f "$MODPATH/vdlu/config.default" ]; t
   cp -f "$MODPATH/vdlu/config.default" "$STATE_DIR/vdlu/config"
   chmod 600 "$STATE_DIR/vdlu/config"
 fi
+# Fork feed migration (ash-iir/VD-Backup): an existing config still pointing at the upstream VD171
+# feed is moved to this build's feed (config.default `source`). Only the exact upstream URL is
+# rewritten, so a source the user set by hand is never touched. The keyring now trusts only this
+# fork's key, so the old feed would be rejected anyway; this keeps flashless updates working.
+VDLU_OLD_SRC="https://vd171.github.io/VD-Modules/VD-Backup"
+if [ -f "$STATE_DIR/vdlu/config" ] && [ -f "$MODPATH/vdlu/config.default" ]; then
+  _newsrc="$(sed -n 's/^source=//p' "$MODPATH/vdlu/config.default" | tail -n1)"
+  _cursrc="$(sed -n 's/^source=//p' "$STATE_DIR/vdlu/config" | tail -n1 | tr -d '\r')"
+  if [ -n "$_newsrc" ] && [ "${_cursrc%/}" = "$VDLU_OLD_SRC" ]; then
+    ui_print "- Moving update feed (VDLU) to $_newsrc"
+    sed -i "s#^source=.*#source=$_newsrc#" "$STATE_DIR/vdlu/config"
+    chmod 600 "$STATE_DIR/vdlu/config"
+  fi
+fi
 
 # --- permissions --------------------------------------------------------
 ui_print "- Setting permissions"

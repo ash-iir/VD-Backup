@@ -24,6 +24,19 @@
 
 # VDLU release step: VD-Backup
 
+> **This fork (ash-iir/VD-Backup) publishes its own feed, in CI.** Devices running this fork trust ONLY the
+> fork key `ash-2026` (`module/vdlu/keyring/ash-2026.pub`, raw 32-byte ed25519; the upstream `vd-2026.pub`
+> was removed so a VD171-signed manifest is rejected) and fetch from
+> `source=https://ash-iir.github.io/VD-Backup` (`config.default`). The private key lives only in the
+> Actions secret `VDLU_SIGNING_KEY`. The `feed` job of `.github/workflows/VD-Backup.yml` (skipped when the
+> repo is `VD171/VD-Backup`) runs `.github/scripts/vdlu-publish-feed.sh` after the release is published:
+> it packs the shipped tree (same step 0 as below), signs with the vendored `vdlu-sign`, verifies against
+> the shipped keyring, archives `manifests/<versionCode>.json`, prunes with `vdlu-gc --keep-last 3`,
+> force-pushes the result as a single commit to the `vdlu-feed` branch and deploys it to GitHub Pages, then
+> gates on `verify-live-feed.sh` (`VDLU_FEED_BASE=https://ash-iir.github.io`). Existing installs whose
+> config still holds the upstream source are moved to the fork feed by `customize.sh`/`service.sh`.
+> The upstream off-CI ritual below is kept for reference.
+
 VD-Backup carries the vendored [VDLiveUpdate](https://github.com/VD171/VDLiveUpdate) (VDLU) engine (`module/vdlu/`, profile `hardened`). Besides the usual
 flashable `.zip` assets, each release also publishes a content-addressed feed (`manifest.json` + `blobs/`)
 so installed devices update **flashlessly and incrementally**, fetching only the files that changed,

@@ -37,7 +37,9 @@ set -eu
 mod="${1:?usage: verify-live-feed.sh <module> <expected_versionCode>}"
 want="${2:?usage: verify-live-feed.sh <module> <expected_versionCode>}"
 case "$want" in ''|*[!0-9]*) echo "verify-live-feed: versionCode must be numeric: $want" >&2; exit 2 ;; esac
-url="https://vd171.github.io/VD-Modules/$mod/manifest.json"
+# VDLU_FEED_BASE overrides the Pages root the feed dir lives under (a fork hosts its own feed, e.g.
+# https://ash-iir.github.io -> https://ash-iir.github.io/VD-Backup/manifest.json). Default: upstream.
+url="${VDLU_FEED_BASE:-https://vd171.github.io/VD-Modules}/$mod/manifest.json"
 got="$(curl -fsSL -H 'Cache-Control: no-cache' "$url?cb=$(date +%s)" 2>/dev/null \
   | grep -o '"version":[0-9]\{1,\}' | head -n1 | cut -d: -f2)"
 case "$got" in

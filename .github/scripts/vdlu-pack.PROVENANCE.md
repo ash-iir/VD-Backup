@@ -37,4 +37,16 @@ The signed FEED (for the Pages site) is still produced + signed on the release
 operator's machine with the private key, only the keyless baseline runs in CI.
 Resync this file (and the sha above) whenever the canonical `vdlu-pack` changes.
 
+
+## vdlu-sign / vdlu-gc (vendored for the fork's CI feed)
+
+Byte-identical copies of the canonical VDLiveUpdate producer tools, used only by
+`.github/scripts/vdlu-publish-feed.sh` in the fork-only `feed` job (the signing key comes from the
+Actions secret `VDLU_SIGNING_KEY`, never from the repo).
+
+- Source    : https://github.com/VD171/VDLiveUpdate producer/vdlu-sign, producer/vdlu-gc
+- Commit    : 1737c8e4a45989e33c08853485b394a2919c28e9
+- vdlu-sign : de9df7096dfbf5a07ecbf75c2ab46b5d9bf84160ba4a110183f4d9e0171b12bc
+- vdlu-gc   : 9868df7e39e8d4ee6a88ebdd2ca291a3fa3e8e605eeacb27bf47f326650bb6b1
+
 generated with Claude

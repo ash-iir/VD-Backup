@@ -40,6 +40,9 @@ permissions:
 jobs:
   release:
     runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.v.outputs.name }}
+      version_code: ${{ steps.v.outputs.code }}
     env:
       HAS_COMPANION: ${{ secrets.VDB_COMPANION_KEYSTORE_B64 != '' }}
     steps:
@@ -109,7 +112,9 @@ jobs:
 
       - name: Read version
         id: v
-        run: echo "name=$(sed -n 's/^version=//p' module/module.prop)" >> "$GITHUB_OUTPUT"
+        run: |
+          echo "name=$(sed -n 's/^version=//p' module/module.prop)" >> "$GITHUB_OUTPUT"
+          echo "code=$(sed -n 's/^versionCode=//p' module/module.prop)" >> "$GITHUB_OUTPUT"
 
       # Regenerate the documentation screenshots from the WebUI on EVERY release (bump or
       # not), so the version badge and any UI/string change always land in docs/screenshots/.
@@ -131,6 +136,24 @@ jobs:
           VER: ${{ steps.v.outputs.name }}
           NOTES: ${{ inputs.notes }}
         run: sh .github/scripts/package-variants.sh "$VER"
+
+      # Fork VDLU feed (ash-iir): hand the EXACT shipped tree to the feed job below. module/vdlu/RELEASE.md
+      # step 0: the zips exclude bin/*/.gitkeep, so strip them (and the dev-only RELEASE.md) here too.
+      # Tarred so the file modes the manifest records survive the artifact round-trip.
+      - name: Stage shipped tree for the VDLU feed
+        if: ${{ github.repository != 'VD171/VD-Backup' }}
+        run: |
+          rm -rf _shipped && cp -a module _shipped
+          rm -f _shipped/bin/*/.gitkeep _shipped/vdlu/RELEASE.md
+          tar -cf vdlu-shipped.tar -C _shipped .
+
+      - name: Upload shipped tree
+        if: ${{ github.repository != 'VD171/VD-Backup' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: vdlu-shipped
+          path: vdlu-shipped.tar
+          retention-days: 3
 
       # Always commit the release artifacts (regenerated screenshots, filled update.json and
       # any version bump), so no manual follow-up is ever pending after a release, including
@@ -191,3 +214,79 @@ jobs:
             exit 1
           fi
           echo "Release author verified: github-actions[bot]"
+
+  # Fork-only (never runs on VD171/VD-Backup, whose feed is published off-CI to VD-Modules): sign the
+  # VDLU feed for THIS release with the fork key (Actions secret VDLU_SIGNING_KEY, key_id ash-2026,
+  # public half shipped as module/vdlu/keyring/ash-2026.pub), keep it on the dedicated vdlu-feed branch
+  # (blob history for --prev / retention, also reachable via raw.githubusercontent.com) and deploy it
+  # to GitHub Pages: https://<owner>.github.io/VD-Backup = config.default `source`. Runs AFTER the
+  # release is published, so a failed release never moves the feed head.
+  feed:
+    needs: release
+    if: ${{ github.repository != 'VD171/VD-Backup' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pages: write
+      id-token: write
+    concurrency:
+      group: vdlu-feed
+      cancel-in-progress: false
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    env:
+      VER: ${{ needs.release.outputs.version }}
+      VCODE: ${{ needs.release.outputs.version_code }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: vdlu-shipped
+
+      - name: Fetch the current feed (vdlu-feed branch)
+        run: |
+          mkdir -p _shipped feed
+          tar -xf vdlu-shipped.tar -C _shipped
+          if git ls-remote --exit-code --heads origin vdlu-feed >/dev/null 2>&1; then
+            git fetch --depth 1 origin vdlu-feed
+            git archive FETCH_HEAD | tar -x -C feed
+          fi
+
+      - name: Pack, sign and prune the feed
+        env:
+          VDLU_SIGNING_KEY: ${{ secrets.VDLU_SIGNING_KEY }}
+          VDLU_KEY_ID: ash-2026
+        run: sh .github/scripts/vdlu-publish-feed.sh _shipped feed "$VER" "$VCODE"
+
+      - name: Push the feed branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # Squashed single orphan commit: blobs are reproducible from the tagged tree, so the feed
+          # branch never accumulates history (module/vdlu/RELEASE.md, Retention).
+          cd feed
+          git init -q -b vdlu-feed
+          git config user.name  'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add -A
+          git commit -qm "VDLU feed ${VER} (${VCODE})"
+          git push -f "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" vdlu-feed
+
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: feed
+
+      - name: Deploy to GitHub Pages
+        id: deploy
+        uses: actions/deploy-pages@v5
+
+      - name: Verify the live feed head
+        run: |
+          owner="${GITHUB_REPOSITORY%%/*}"
+          for i in 1 2 3 4 5 6 7 8 9 10; do
+            if VDLU_FEED_BASE="https://${owner}.github.io" sh .github/scripts/verify-live-feed.sh "${GITHUB_REPOSITORY#*/}" "$VCODE"; then exit 0; fi
+            sleep 30
+          done
+          exit 1

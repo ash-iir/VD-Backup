@@ -26,6 +26,12 @@
 
 All notable changes to VDBackup are documented here. English only.
 
+## v1.23.1
+
+Fixes:
+
+- Flashless updates (VDLU) now come from this fork's own signed feed (https://ash-iir.github.io/VD-Backup), signed with the fork's key; the upstream key was removed, so only updates from this fork are accepted. Flashing this version once moves an existing install to the new feed automatically.
+
 ## v1.23
 
 New:
