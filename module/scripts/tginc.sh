@@ -85,7 +85,7 @@ tgi_snaps() {
 tgi_pack_msgs() {   # <w> <grace seconds>
   "$JQ" -r --argjson g "${2:-21600}" '(now - $g | strftime("%Y%m%dT%H%M%SZ")) as $cut
     | .backups[] | select((.name // "") | test("^vdbp_[0-9]{8}T[0-9]{6}Z_[a-z0-9]+\\.vdbp\\.tar\\.zst(\\.part[0-9]{3}of[0-9]{3})?$"))
-    | select((.name | capture("^vdbp_(?<t>[0-9]{8}T[0-9]{6}Z)").t) < $cut) | .message_id|tostring' "$1/remote.json"
+    | select((.name | capture("^vdbp_(?<t>[0-9]{8}T[0-9]{6}Z)").t) <= $cut) | .message_id|tostring' "$1/remote.json"
 }
 tgi_all_live() {   # <ids> <livefile>; every id of a (split) object is in the channel
   for _ai in $(printf '%s' "$1" | tr ',' ' '); do grep -qx "$_ai" "$2" || return 1; done
