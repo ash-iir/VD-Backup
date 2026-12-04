@@ -2201,7 +2201,7 @@ do_import_databackup() {
     TMP="$(_stage_new)"   # /data/local/tmp: pm (system_server) cannot read /data/adb under strict SELinux
     "$ZSTD" -dqc "$REF/apk.tar.zst" | exec_ns "$TAR" $NAN -x -C "$TMP" 2>/dev/null
     verifier_off
-    SESSION="$(fw pm install-create $(pm_install_flags) $(installer_flag "") --user "$U" 2>/dev/null | sed -n 's/.*\[\([0-9]*\)\].*/\1/p')"
+    SESSION=""; ls "$TMP"/*.apk >/dev/null 2>&1 && SESSION="$(fw pm install-create $(pm_install_flags) $(installer_flag "") --user "$U" 2>/dev/null | sed -n 's/.*\[\([0-9]*\)\].*/\1/p')"
     if [ -n "$SESSION" ]; then
       for apk in "$TMP"/*.apk; do [ -e "$apk" ] || continue
         fw pm install-write "$SESSION" "$(basename "$apk" .apk)" "$apk" >/dev/null 2>&1; done
@@ -2286,7 +2286,9 @@ do_import_neo() {
         src="$apk"
         case "$apk" in
           *.enc) [ "$ENC" = yes ] || continue
-                 src="$APKTMP/$(basename "${apk%.enc}")"; neo_decrypt_to "$apk" "$src" || { rm -f "$src"; continue; } ;;
+                 src="$APKTMP/$(basename "${apk%.enc}")"
+                 neo_decrypt_to "$apk" "$src" || { fw pm install-abandon "$SESSION" >/dev/null 2>&1; _stage_free "$APKTMP"
+                   audit "import-neo decrypt failed $(basename "$apk") $PKG"; finish false ERR_IMPORT_ENCRYPTED; return; } ;;
         esac
         fw pm install-write "$SESSION" "$(basename "${src%.apk}")" "$src" >/dev/null 2>&1
       done
@@ -2303,7 +2305,8 @@ do_import_neo() {
     for ext in "tar.$COMP" tar.zst tar.gz tar; do
       f="$REF/$1.$ext"; src="$f"
       if [ -f "$f.enc" ]; then                       # encrypted archive: decrypt via dex
-        src="$STATE/staging/neo.$OPID.$1"; neo_decrypt_to "$f.enc" "$src" || { rm -f "$src"; continue; }
+        src="$STATE/staging/neo.$OPID.$1"
+        neo_decrypt_to "$f.enc" "$src" || { rm -f "$src"; audit "import-neo decrypt failed $1 $PKG"; finish false ERR_IMPORT_ENCRYPTED; return 1; }
       elif [ -f "$f" ]; then :                        # plain archive
       else continue; fi
       # anti-traversal: reject a tampered archive BEFORE the wipe (decrypted temp has
