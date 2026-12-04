@@ -36,8 +36,12 @@ VER="${1:-$VER}"
 : "${NOTES:=}"
 [ -n "$VER" ] || { echo "package-variants: need a version name (\$VER or \$1)" >&2; exit 2; }
 WS="${GITHUB_WORKSPACE:-$(pwd)}"
-base="https://github.com/VD171/VD-Backup/releases/download/${VER}"
-RAW="https://raw.githubusercontent.com/VD171/VD-Backup/main/module"
+# Release URLs follow the repo the workflow runs in (GITHUB_REPOSITORY), so a fork's release
+# points update.json, the per-variant manifests and the lite cloud addons at its own assets;
+# outside Actions it stays VD171/VD-Backup.
+SLUG="${GITHUB_REPOSITORY:-VD171/VD-Backup}"
+base="https://github.com/${SLUG}/releases/download/${VER}"
+RAW="https://raw.githubusercontent.com/${SLUG}/main/module"
 
 # update.json -> the universal-full asset (superset; every ABI + every binary).
 url="${base}/VD-Backup-${VER}-universal-full.zip"
@@ -83,6 +87,7 @@ seed_baseline() {
 }
 # 1. universal-full: all ABIs, every binary
 cp -a module _m_unifull
+set_updatejson _m_unifull update.json
 seed_baseline _m_unifull
 sh .github/scripts/gen-sha256.sh _m_unifull
 ( cd _m_unifull && zip -r9 "../VD-Backup-${VER}-universal-full.zip" . -x 'bin/*/.gitkeep' )

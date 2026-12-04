@@ -26,6 +26,23 @@
 
 All notable changes to VDBackup are documented here. English only.
 
+## v1.23
+
+New:
+
+- **New interface (opt-in).** A redesigned WebUI with Home, Backup, Restore, Schedule and More tabs, built on the same engine as the classic one, so every feature works in both. Turn it on under Settings > Interface; the classic interface stays the default and you can switch back at any time. Restore lists every backup in one place (on device, Mirror, restic, cloud remotes and Telegram) with source, type and sort filters; batch actions follow the filters; Back closes one level at a time; it fits phone widths and right-to-left languages, and every string is translated.
+- Files backups can now go to a Telegram destination, and one Files backup can hold several folders (each its own archive, all checked before anything is replaced on restore). A scheduled job can back up folders as well as apps.
+- Large Telegram backups move in parts, several at once (Settings: Telegram parallel transfers, 1 to 8, default 3), with a failed part retried once; a backup stored in parts lists, restores and deletes as one.
+- Optional progress notification: while a backup or restore runs, a notification shows its percent and current app (off by default).
+
+Fixes:
+
+- Restore checks that every file in an app archive stays inside that app's own folder (and for ART profiles, its own profile folders) before anything is replaced, and refuses an archive that cannot be read or lists nothing, so a damaged or wrong-passphrase archive never wipes the current data.
+- A Neo Backup import that cannot decrypt an APK or a data archive now stops and asks for the password again instead of skipping the item and reporting success.
+- Cleaning up after one operation no longer removes the temporary files of another operation running at the same time.
+- Listing restic snapshots on a REST server with a login keeps the credentials out of the process arguments, as adding the destination already did.
+- The New interface gets every Classic dialog and option added since v1.20 (Install source, restore as a system app, mounted system apps, SSAID, users per scheduled job, New folder in the picker).
+
 ## v1.22
 
 New:
