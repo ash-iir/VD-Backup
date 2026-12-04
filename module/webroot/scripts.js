@@ -1515,7 +1515,7 @@ function openTelegramLogin() {
 // one collapsed card per package (icon + app label, "Not installed" when it is gone) that
 // opens to one line per backup (date, size, version) with its own Pull / Delete actions.
 function tgParseName(name) {
-  var mt = (name || "").match(/^(.+)__([^_]+)_(-?\d+)\.vdb\.tar$/);
+  var mt = (name || "").match(/^(.+)__([^_]+)_(-?\d+)\.vdbi?\.tar$/);
   if (!mt) return null;
   var ts = mt[2], d = null, tm = ts.match(/^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})Z$/);
   if (tm) d = new Date(Date.UTC(+tm[1], +tm[2] - 1, +tm[3], +tm[4], +tm[5], +tm[6]));
@@ -1534,7 +1534,7 @@ function openTelegramBackups() {
   helper("telegram-check").then(function (c) {
     if (!c || !c.ok || !c.is_auth) { m.hidden = true; openTelegramLogin().then(function (ok) { if (ok) openTelegramBackups(); }); return; }
     helper("telegram-list").then(function (r) {
-      var items = ((r && r.ok && r.backups) ? r.backups : []).filter(function (b) { return /\.vdb\.tar$/.test(b.name || ""); });
+      var items = ((r && r.ok && r.backups) ? r.backups : []).filter(function (b) { return /\.vdbi?\.tar$/.test(b.name || ""); });
       // group by package, newest backup first inside each group
       var groups = {}, order = [];
       items.forEach(function (b) {

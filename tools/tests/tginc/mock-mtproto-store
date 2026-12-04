@@ -1,0 +1,37 @@
+#!/bin/sh
+# Test double for the mtproto-store binary: a "channel" kept in $MOCK_STORE (one file per message).
+# Implements the subset VD-Backup uses: check-auth, init-storage, upload --dir, download --ref --out,
+# delete --ref, list-remote. MOCK_FAIL_UPLOAD_AT=N makes the N-th upload of this store fail.
+S="${MOCK_STORE:?MOCK_STORE unset}"; mkdir -p "$S/obj"; [ -f "$S/idx" ] || : > "$S/idx"; [ -f "$S/next" ] || echo 1 > "$S/next"
+cmd="$1"; shift
+arg() { _k="$1"; shift; while [ $# -gt 0 ]; do [ "$1" = "$_k" ] && { printf '%s' "$2"; return; }; shift; done; }
+case "$cmd" in
+  check-auth) echo '{"ok":true,"is_auth":true}' ;;
+  init-storage) echo '{"ok":true}' ;;
+  upload)
+    d="$(arg --dir "$@")"; n=$(( $(cat "$S/ups" 2>/dev/null || echo 0) + 1 )); echo "$n" > "$S/ups"
+    [ -n "${MOCK_FAIL_UPLOAD_AT:-}" ] && [ "$n" = "$MOCK_FAIL_UPLOAD_AT" ] && { echo '{"ok":false,"error":"mock fail"}'; exit 0; }
+    out=""
+    for f in "$d"/*; do [ -f "$f" ] || continue
+      id="$(cat "$S/next")"; echo $((id + 1)) > "$S/next"
+      cp "$f" "$S/obj/$id"; printf '%s\t%s\t%s\n' "$id" "$(basename "$f")" "$(stat -c %s "$f")" >> "$S/idx"
+      out="$out${out:+,}{\"message_id\":$id,\"name\":\"$(basename "$f")\"}"
+    done
+    echo "{\"ok\":true,\"uploaded\":[$out]}" ;;
+  download)
+    r="$(arg --ref "$@")"; o="$(arg --out "$@")"
+    [ -f "$S/obj/$r" ] && cp "$S/obj/$r" "$o" && echo '{"ok":true}' || echo '{"ok":false}' ;;
+  delete)
+    r="$(arg --ref "$@")"
+    for id in $(echo "$r" | tr ',' ' '); do rm -f "$S/obj/$id"; grep -v "^$id	" "$S/idx" > "$S/idx.n"; mv "$S/idx.n" "$S/idx"; done
+    echo '{"ok":true}' ;;
+  list-remote)
+    printf '{"ok":true,"backups":['; first=1
+    while IFS="$(printf '\t')" read -r id nm sz; do
+      [ -n "$id" ] || continue
+      [ $first = 1 ] || printf ','; first=0
+      printf '{"message_id":%s,"name":"%s","size":%s}' "$id" "$nm" "$sz"
+    done < "$S/idx"
+    echo ']}' ;;
+  *) echo '{"ok":false,"error":"unknown"}' ;;
+esac

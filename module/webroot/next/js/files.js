@@ -205,12 +205,16 @@ var NX_FILES = (function () {
     window.loadSettings = function () {
       loadSet();
       var s = $id("set-tg-parallel"); if (s) s.value = String(CFG.tg_parallel || 3);
+      var ti = $id("set-tg-incremental"); if (ti) ti.checked = CFG.tg_incremental !== false;
+      var tk = $id("set-tg-inc-keep"); if (tk) tk.value = String(CFG.tg_inc_keep || 0);
     };
   }
   if (typeof saveSettings === "function") {
     var saveSet = saveSettings;
     window.saveSettings = function () {
       var s = $id("set-tg-parallel"); if (s) CFG.tg_parallel = parseInt(s.value, 10) || 3;
+      var ti = $id("set-tg-incremental"); if (ti) CFG.tg_incremental = !!ti.checked;
+      var tk = $id("set-tg-inc-keep"); if (tk) CFG.tg_inc_keep = parseInt(tk.value, 10) || 0;
       saveSet();
     };
   }
