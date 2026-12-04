@@ -145,6 +145,10 @@ jobs:
         run: |
           rm -rf _shipped && cp -a module _shipped
           rm -f _shipped/bin/*/.gitkeep _shipped/vdlu/RELEASE.md
+          # per-variant update-<abi>.json are rewritten AFTER the zips are built, so the feed copy would
+          # differ from the flashed one (a phantom fetch on first check); vestigial on device, like the
+          # update.json/update-mmrl.json vdlu-pack already skips.
+          rm -f _shipped/update-*.json
           tar -cf vdlu-shipped.tar -C _shipped .
 
       - name: Upload shipped tree
