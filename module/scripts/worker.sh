@@ -884,7 +884,10 @@ decomp_in() { case "$1" in
 # lists an archive (decrypting/decompressing by encryption flag + filename) and returns
 # 0 only when it is readable and every member is contained.
 # Callers run this BEFORE the destructive wipe + extraction and abort on failure.
-scan_members() {
+# Optional <base> args: an archive extracted into a shared parent (/data/user/<u>,
+# Android/data, /data/misc/profiles) must also keep every member inside one of them
+# (<base>, <base>/..., optionally ./-prefixed), so it can only touch its own app's dir.
+scan_members() {   # [<base>...]
   # an EMPTY listing is NOT safe: a wrong age passphrase (or a corrupt/truncated archive)
   # decrypts to nothing and tar -t lists nothing; returning 0 here would let the caller wipe
   # the live target before an extract that restores nothing (data loss). Require >=1 member.
@@ -892,23 +895,30 @@ scan_members() {
   while IFS= read -r _m; do
     _seen=1
     case "$_m" in /*|..|../*|*/../*|*/..) return 1 ;; esac
+    [ $# -eq 0 ] && continue
+    _ok=1
+    for _b in "$@"; do
+      case "${_m#./}" in "$_b"|"$_b"/*) _ok=0; break ;; esac
+    done
+    [ "$_ok" -eq 0 ] || return 1
   done
   [ "$_seen" = 1 ]
 }
-list_safe() {
+list_safe() {   # [<base>...] passed to scan_members
   _ls="$(exec_ns "$TAR" -t 2>/dev/null)" || return 1
   [ -n "$_ls" ] || return 1
   # here-doc, not printf: under mksh printf is external, so a large listing hit ARG_MAX,
   # printf failed and scan_members read nothing and passed the archive unchecked
-  scan_members <<LSEOF
+  scan_members "$@" <<LSEOF
 $_ls
 LSEOF
 }
-archive_safe() {   # <archive> <enc:none|age|age-scrypt>; 0 = safe, 1 = unsafe
-  { case "$2" in
-      age|age-scrypt) dec_age "$1" | decomp_in "$1" ;;
-      *) decomp "$1" ;;
-    esac; } | list_safe
+archive_safe() {   # <archive> <enc:none|age|age-scrypt> [<base>...]; 0 = safe, 1 = unsafe
+  _asf="$1"; _ase="$2"; shift 2
+  { case "$_ase" in
+      age|age-scrypt) dec_age "$_asf" | decomp_in "$_asf" ;;
+      *) decomp "$_asf" ;;
+    esac; } | list_safe "$@"
 }
 
 # media_own [-R] <path>: create <path> and give it the ownership + SELinux context
@@ -1951,6 +1961,7 @@ restore() {
     while [ "$i" -lt "${n:-0}" ]; do
       arc="$("$JQ" -r ".items[$i].archive // empty" "$M")"
       want="$("$JQ" -r ".items[$i].sha256 // empty" "$M")"
+      ttyp="$("$JQ" -r ".items[$i].type // empty" "$M")"
       i=$((i+1))
       [ -n "$arc" ] || continue
       TTOTAL=$((TTOTAL+1)); af="$REF/$arc"
@@ -1962,7 +1973,9 @@ restore() {
       sub="$TDIR/item$i"; mkdir -p "$sub"
       _tenc=none; echo "$arc" | grep -q '\.age$' && _tenc=age
       if [ "$_tenc" = age ] && [ -n "$PW" ] && ! age_pass_ok "$af"; then TFAIL=$((TFAIL+1)); TERR="$TERR pass:$arc"; continue; fi
-      archive_safe "$af" "$_tenc" || { TFAIL=$((TFAIL+1)); TERR="$TERR unsafe:$arc"; continue; }
+      if [ "$ttyp" = profiles ]; then archive_safe "$af" "$_tenc" "ref/$PKG" "cur/$U/$PKG" "cur/$("$JQ" -r '.user // 0' "$M" 2>/dev/null)/$PKG"
+      else archive_safe "$af" "$_tenc" "$PKG"; fi \
+        || { TFAIL=$((TFAIL+1)); TERR="$TERR unsafe:$arc"; continue; }
       if echo "$arc" | grep -q '\.age$'; then
         if [ -z "$PW" ]; then TFAIL=$((TFAIL+1)); TERR="$TERR nopass:$arc"; continue; fi
         dec_age "$af" | { case "$arc" in
@@ -2116,7 +2129,9 @@ restore() {
     _renc=none; echo "$arc" | grep -q '\.age$' && _renc=age
     if [ "$_renc" = age ] && ! age_pass_ok "$af"; then
       audit "restore wrong passphrase $arc"; finish false ERR_CRYPTO_PASS; return; fi
-    archive_safe "$af" "$_renc" || { audit "restore unsafe archive $arc"; finish false ERR_UNSAFE_ARCHIVE; return; }
+    if [ "$typ" = profiles ]; then archive_safe "$af" "$_renc" "ref/$PKG" "cur/$U/$PKG" "cur/$("$JQ" -r '.user // 0' "$M" 2>/dev/null)/$PKG"   # cur/<backup's user>: a cross-user restore
+    else archive_safe "$af" "$_renc" "$PKG"; fi \
+      || { audit "restore unsafe archive $arc"; finish false ERR_UNSAFE_ARCHIVE; return; }
     # faithful restore: reproduce the backed-up state exactly (wipe then extract),
     # so files created after the backup do not linger. Extraction is checked; a
     # failure after the wipe is reported (never a silent success).
@@ -2229,7 +2244,7 @@ do_import_databackup() {
   prog 60 extracting "$PKG"
   db_item() { # <archive> <parent> <target> <type>
     f="$REF/$1"; [ -f "$f" ] || return 0
-    archive_safe "$f" none || { audit "import-db unsafe archive $1 $PKG"; finish false ERR_UNSAFE_ARCHIVE; return 1; }
+    archive_safe "$f" none "$PKG" || { audit "import-db unsafe archive $1 $PKG"; finish false ERR_UNSAFE_ARCHIVE; return 1; }
     exec_ns rm -rf "$3" 2>/dev/null                   # faithful: wipe then extract (migration)
     mkdir -p "$2"; decomp "$f" | exec_ns "$TAR" $TARX -x -C "$2" 2>/dev/null
     [ $? -eq 0 ] || { audit "import-db extract failed $1 $PKG"; finish false ERR_RESTORE; return 1; }
