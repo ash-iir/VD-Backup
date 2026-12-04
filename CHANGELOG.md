@@ -31,8 +31,8 @@ All notable changes to VDBackup are documented here. English only.
 New:
 
 - **New interface (opt-in).** A redesigned WebUI with Home, Backup, Restore, Schedule and More tabs, built on the same engine as the classic one, so every feature works in both. Turn it on under Settings > Interface; the classic interface stays the default and you can switch back at any time. Restore lists every backup in one place (on device, Mirror, restic, cloud remotes and Telegram) with source, type and sort filters; batch actions follow the filters; Back closes one level at a time; it fits phone widths and right-to-left languages, and every string is translated.
-- Files backups can now go to a Telegram destination, and one Files backup can hold several folders (each its own archive, all checked before anything is replaced on restore). A scheduled job can back up folders as well as apps.
-- Large Telegram backups move in parts, several at once (Settings: Telegram parallel transfers, 1 to 8, default 3), with a failed part retried once; a backup stored in parts lists, restores and deletes as one.
+- Files backups can now go to a Telegram destination. In the New interface, one Files backup can hold several folders (each its own archive, all checked before anything is replaced on restore), and a scheduled job can back up folders as well as apps.
+- Large Telegram backups move in parts, several at once (Telegram parallel transfers in the New interface's Settings, 1 to 8, default 3), with a failed part retried once; a backup stored in parts lists, restores and deletes as one.
 - Optional progress notification: while a backup or restore runs, a notification shows its percent and current app (off by default).
 
 Fixes:
