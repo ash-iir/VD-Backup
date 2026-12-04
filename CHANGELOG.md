@@ -26,6 +26,12 @@
 
 All notable changes to VDBackup are documented here. English only.
 
+## Unreleased
+
+New:
+
+- **Incremental Telegram backups.** An app backup sent to Telegram now uploads only the data the channel does not hold yet: unchanged files (photos, videos, APKs) are referenced instead of re-sent, and a changed database only sends the changed regions. Each backup is a small self-contained snapshot (`<pkg>__<ts>_<vc>.vdbi.tar`) plus shared data packs, so every backup still restores on its own with no chain to replay. A lost local index (reset, new phone) is rebuilt from the channel. On by default (Settings > Incremental Telegram backups); "Incremental backups kept per app" removes older snapshots and data nothing uses any more. Older single-archive backups stay listable and restorable. Archives encrypted with a passphrase are still uploaded whole for now.
+
 ## v1.23.1
 
 Fixes:

@@ -612,6 +612,19 @@
             <option value="8">8</option>
           </select>
         </div>
+        <label class="nx-sw"><span class="nx-sw-t"><span data-i18n="settings_tg_incremental">Incremental Telegram backups</span><small data-i18n="settings_tg_incremental_hint">On by default: a backup sent to Telegram uploads only the data the channel does not hold yet (new photos, changed database pages) and references the rest. Every backup still restores on its own. Off sends the whole backup each time.</small></span><input type="checkbox" class="switch" id="set-tg-incremental" checked></label>
+        <div class="field">
+          <label for="set-tg-inc-keep" data-i18n="settings_tg_inc_keep">Incremental backups kept per app</label>
+          <div class="nx-hint" data-i18n="settings_tg_inc_keep_msg">Older incremental backups of an app are removed from Telegram beyond this many, and data no backup uses any more is deleted. 0 keeps every backup.</div>
+          <select id="set-tg-inc-keep">
+            <option value="0">0</option>
+            <option value="3">3</option>
+            <option value="5">5</option>
+            <option value="7">7</option>
+            <option value="14">14</option>
+            <option value="30">30</option>
+          </select>
+        </div>
         <label class="nx-sw"><span class="nx-sw-t"><span data-i18n="settings_local_copy">Keep a local copy when a backup goes to a destination</span><small data-i18n="settings_local_copy_hint">Off by default: a backup sent to Telegram or to other storage keeps no copy on this device (nothing on shared storage, no duplication). Turn it on to also keep a local copy. Cloud destinations (rclone, Google Drive) always keep a local copy for now.</small></span><input type="checkbox" class="switch" id="set-local-copy"></label>
       </div>
 

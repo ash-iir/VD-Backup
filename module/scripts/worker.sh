@@ -1114,7 +1114,11 @@ tg_upload() {
   _ub="$(stat -c %s "$1/$2" 2>/dev/null)"; case "$_ub" in ''|*[!0-9]*) return 1 ;; esac
   _un="$("$JQ" -n --argjson b "$_ub" --argjson m "$TG_PART_MB" '($b / ($m * 1048576)) | ceil' 2>/dev/null)"
   case "$_un" in ''|*[!0-9]*) return 1 ;; esac
-  [ "$_un" -le 1 ] && { tg_ok "$(tg_cmd upload --dir "$1" --opid "$OPID")"; return; }
+  TG_IDS=""   # on success: the message id, or "id1,id2,..." for a split upload (in part order)
+  if [ "$_un" -le 1 ]; then
+    _uo="$(tg_cmd upload --dir "$1" --opid "$OPID")"; tg_ok "$_uo" || return 1
+    TG_IDS="$(printf '%s' "$_uo" | "$JQ" -r '.uploaded[0].message_id // empty' 2>/dev/null)"; return 0
+  fi
   [ "$_un" -le 999 ] || return 1
   # cut from the tail, so staging never holds the archive twice
   _ui="$_un"
@@ -1127,7 +1131,13 @@ tg_upload() {
     fi
     _ui=$((_ui - 1))
   done
-  tg_par_run up "$1" "$_un" && return 0
+  if tg_par_run up "$1" "$_un"; then
+    _ui=1
+    while [ "$_ui" -le "$_un" ]; do
+      TG_IDS="$TG_IDS${TG_IDS:+,}$("$JQ" -r '.uploaded[0].message_id' "$1/p$_ui.json" 2>/dev/null)"; _ui=$((_ui + 1))
+    done
+    return 0
+  fi
   _ids=""
   for _uj in "$1"/p*.json; do
     _id="$("$JQ" -r '.uploaded[0].message_id // empty' "$_uj" 2>/dev/null)"
@@ -1136,6 +1146,9 @@ tg_upload() {
   [ -n "$_ids" ] && tg_cmd delete --ref "$_ids" >/dev/null
   return 1
 }
+
+# incremental Telegram backups (only data the channel does not hold yet is uploaded), see tginc.sh
+[ -f "$MODDIR/scripts/tginc.sh" ] && . "$MODDIR/scripts/tginc.sh"
 
 # resolve the destination (from dests/<id>.json) into DTYPE/DREMOTE/DPATH/DREPO
 resolve_dest() {
@@ -1317,6 +1330,15 @@ transfer_full() {
             if [ -z "$DPATH" ]; then tg_cmd init-storage >/dev/null 2>&1
             else case "$DPATH" in *[!0-9-]*) tg_cmd init-storage --title "$DPATH" >/dev/null 2>&1 ;;
                                    *) tg_cmd init-storage --channel-id "$DPATH" >/dev/null 2>&1 ;; esac; fi
+            # incremental (default, .tg_incremental != false): only chunks the channel lacks are
+            # uploaded and a small self-contained snapshot <pkg>__<ts>_<vc>.vdbi.tar references the
+            # rest (tginc.sh). Folder backups (TGNAME) keep the single-archive format below.
+            if [ -z "${TGNAME:-}" ] && command -v tgi_backup >/dev/null 2>&1 && tgi_enabled; then
+              TG_LABEL=""; [ -n "${LABEL:-}" ] && [ "$LABEL" != "$PKG" ] && TG_LABEL="$LABEL"
+              tgi_backup "$DEST" "${PKG}__${TS}_${VC}.vdbi.tar" \
+                || { audit "telegram incremental upload failed $PKG"; finish false ERR_TRANSFER; return 1; }
+              return 0
+            fi
             # Telegram stores by message-id, not path: pack the whole backup dir into ONE
             # self-describing archive (name encodes pkg/timestamp/versioncode) so list-remote
             # alone identifies it; the channel is the authoritative index (restorable offsite).
@@ -3453,8 +3475,8 @@ do_telegram_pull() {   # download a backup from Telegram into local storage; it 
   U="$(jget "$ARGS" '.user // 0')"; case "$U" in ""|*[!0-9]*) U=0 ;; esac
   BACKUPS="$(backups_dir "$U")"
   case "$NAME" in
-    *__*.vdb.tar)   # app backup: <pkg>__<ts>_<vc>.vdb.tar -> <pkg>/<ts>_<vc>
-      _rest="${NAME%.vdb.tar}"; PKG="${_rest%%__*}"; _tsvc="${_rest#*__}"
+    *__*.vdb.tar|*__*.vdbi.tar)   # app backup: <pkg>__<ts>_<vc>.vdb[i].tar -> <pkg>/<ts>_<vc>
+      _rest="${NAME%.vdb.tar}"; _rest="${_rest%.vdbi.tar}"; PKG="${_rest%%__*}"; _tsvc="${_rest#*__}"
       valid_pkg "$PKG" || { finish false ERR_NO_PACKAGE; return; }
       case "$_tsvc" in ''|*/*|*..*|*' '*) finish false ERR_INVALID_REF; return ;; esac   # feeds a backups path
       _ddir="$BACKUPS/$PKG/$_tsvc" ;;
@@ -3475,6 +3497,17 @@ do_telegram_pull() {   # download a backup from Telegram into local storage; it 
     || { rm -rf "$_dl"; audit "telegram-pull download failed $PKG"; finish false ERR_DOWNLOAD; return; }
   prog 75 extracting "$PKG"
   media_own "$BACKUPS"; media_own "$(dirname "$_ddir")"; rm -rf "$_ddir"; mkdir -p "$_ddir"
+  case "$NAME" in *.vdbi.tar)   # incremental snapshot: fetch the packs it names, rebuild the backup dir
+    command -v tgi_restore >/dev/null 2>&1 || { rm -rf "$_dl" "$_ddir"; finish false ERR_RESTORE; return; }
+    _i=1; : > "$_dl/snap"; while [ "$_i" -le "$_np" ]; do cat "$_dl/p$_i" >> "$_dl/snap" || break; _i=$((_i + 1)); done
+    tgi_restore "$_dl/snap" "$_ddir" \
+      || { rm -rf "$_dl" "$_ddir"; audit "telegram-pull incremental rebuild failed $PKG"; finish false ERR_RESTORE; return; }
+    rm -rf "$_dl"
+    [ -f "$_ddir/manifest.json" ] || { rm -rf "$_ddir"; audit "telegram-pull no manifest $PKG"; finish false ERR_NO_BACKUP; return; }
+    media_own -R "$_ddir"
+    prog 97 done "$PKG"; audit "telegram-pull done (incremental) $PKG -> $_ddir"
+    finish true ERR_NONE; return ;;
+  esac
   _i=1; while [ "$_i" -le "$_np" ]; do cat "$_dl/p$_i" || break; _i=$((_i + 1)); done | exec_ns "$TAR" -C "$_ddir" -x -f - \
     || { rm -rf "$_dl" "$_ddir"; audit "telegram-pull extract failed $PKG"; finish false ERR_RESTORE; return; }
   rm -rf "$_dl"

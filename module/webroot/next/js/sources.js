@@ -69,8 +69,8 @@ var NX_SRC = (function () {
         var dir = b.name.replace(/\.vdbf\.tar$/, ""), m = /_(\d{8}T\d{6}Z)$/.exec(dir);
         return { dir: dir, label: (b.meta && b.meta.label) || "", when: (m && when(m[1])) || when(b.date), size: Number(b.size) || 0, raw: b };
       });
-      return list.filter(function (b) { return /\.vdb\.tar$/.test(b.name || ""); }).map(function (b) {
-        var m = /^(.+)__(.+)\.vdb\.tar$/.exec(b.name), t = tsvc(m ? m[2] : "");
+      return list.filter(function (b) { return /\.vdbi?\.tar$/.test(b.name || ""); }).map(function (b) {
+        var m = /^(.+)__(.+)\.vdbi?\.tar$/.exec(b.name), t = tsvc(m ? m[2] : "");
         return entry(s, { mode: "full", package: m ? m[1] : b.name, label: (b.meta && b.meta.label) || "", tsvc: m ? m[2] : "",
           when: when(t.ts) || when(b.date), size: Number(b.size) || 0, vc: t.vc, raw: b });
       });

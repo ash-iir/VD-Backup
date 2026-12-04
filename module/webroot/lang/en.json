@@ -713,5 +713,9 @@
   "nx_job_folders": "Folders",
   "nx_job_need_folder": "Add at least one folder.",
   "settings_tg_parallel": "Telegram parallel transfers",
-  "settings_tg_parallel_msg": "A large backup moves to and from Telegram in parts. This many parts transfer at once: more is faster on a good connection, 1 sends one part at a time."
+  "settings_tg_parallel_msg": "A large backup moves to and from Telegram in parts. This many parts transfer at once: more is faster on a good connection, 1 sends one part at a time.",
+  "settings_tg_incremental": "Incremental Telegram backups",
+  "settings_tg_incremental_hint": "On by default: a backup sent to Telegram uploads only the data the channel does not hold yet (new photos, changed database pages) and references the rest. Every backup still restores on its own. Off sends the whole backup each time.",
+  "settings_tg_inc_keep": "Incremental backups kept per app",
+  "settings_tg_inc_keep_msg": "Older incremental backups of an app are removed from Telegram beyond this many, and data no backup uses any more is deleted. 0 keeps every backup."
 }
