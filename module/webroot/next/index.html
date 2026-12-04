@@ -153,6 +153,12 @@
               <option value="name" data-i18n="opt_sort_name">Name</option>
               <option value="package" data-i18n="opt_sort_pkg">Package</option>
             </select>
+            <select id="app-backup-filter">
+              <option value="any" data-i18n="opt_bk_any">Any backup state</option>
+              <option value="none" data-i18n="opt_bk_none">Not backed up</option>
+              <option value="has" data-i18n="opt_bk_has">Backed up</option>
+              <option value="updated" data-i18n="opt_bk_updated">Updated since backup</option>
+            </select>
             <label class="nx-chipchk"><input type="checkbox" id="app-show-excluded"><span data-i18n="ui_show_excluded">Show excluded</span></label>
           </div>
           <div id="app-tag-chips" class="tag-filter" hidden data-noswipe></div>
@@ -199,7 +205,7 @@
         </div>
       </div>
       <div class="nx-pane" data-pane="root" hidden>
-        <p class="nx-hint" data-i18n="ui_adb_hint">Back up the root environment under /data/adb - modules, their data and configs - all of it or a chosen subtree you pick from the file tree. Restore writes the selected files back with their original SELinux context, so root keeps working. Advanced; nothing is kept here but what you choose.</p>
+        <p class="nx-hint" data-i18n="ui_adb_hint">Back up the root environment under /data/adb, modules, their data and configs, all of it or a chosen subtree you pick from the file tree. Restore writes the selected files back with their original SELinux context, so root keeps working. Advanced; nothing is kept here but what you choose.</p>
         <div class="card nx-card nx-pad">
           <button id="adb-backup-open" class="btn go block" type="button" data-i18n="ui_adb_do">Back up /data/adb</button>
         </div>
@@ -260,6 +266,11 @@
         <h2 class="nx-h" data-i18n="special_title">Special backups</h2>
         <ul id="special-list" class="list nx-list"></ul>
         <p id="special-empty" class="nx-empty" data-i18n="special_empty" hidden>No special backups yet.</p>
+        <h2 class="nx-h" data-i18n="ui_sm_title">Mounted system apps</h2>
+        <p class="nx-hint" data-i18n="ui_sm_hint">Apps you mounted as system apps, from an installed app or an APK file. Unmount removes one from the mount container; when the last one goes, the container removes itself. Remember to hide them with HMA-OSS and SUSFS.</p>
+        <div id="sysmount-cap" class="muted"></div>
+        <ul id="sysmount-ul" class="list nx-list"></ul>
+        <p id="sysmount-empty" class="nx-empty" data-i18n="ui_sm_empty" hidden>No apps mounted as system.</p>
       </div>
 
       <div class="nx-pane" data-pane="files" hidden>
@@ -329,6 +340,11 @@
             <p id="job-app-nomatch" class="muted" data-i18n="ui_job_no_match" hidden>No apps match your search</p>
           </div>
           <div id="job-restore-warn" class="notice warn" data-i18n="job_restore_warn" hidden>Scheduled restore overwrites the app data with the latest backup on each run.</div>
+          <div class="field" id="job-users-field" hidden>
+            <label data-i18n="job_users">Users to back up</label>
+            <div class="muted" data-i18n="job_users_hint">Each selected user is backed up on every run. Include a work profile to schedule it too.</div>
+            <div id="job-userlist" class="checks"></div>
+          </div>
           <div class="nx-2col">
             <div class="field">
               <label for="job-cron" data-i18n="job_when">When</label>
@@ -354,7 +370,7 @@
             </div>
             <div class="nx-2col">
               <div class="field">
-                <label for="job-dest" data-i18n="settings_dest">Default destination</label>
+                <label for="job-dest" data-i18n="ui_backup_dest">Destination</label>
                 <select id="job-dest"></select>
               </div>
               <div class="field">
@@ -426,8 +442,12 @@
               <input id="d-path" type="text" data-i18n-ph="ph_dest_path" spellcheck="false" autocomplete="off" placeholder="path / sub-folder">
               <button id="d-browse" class="btn" type="button" data-i18n="ui_browse">Browse</button>
             </div>
+            <div id="d-path-hint" class="muted" hidden data-i18n="ui_dest_path_hint">Optional sub-folder on the remote to store backups in, for example Backups/Phone. Leave empty to use the remote's root. Each app gets its own folder inside.</div>
             <input id="d-repo" type="text" data-i18n-ph="ph_dest_repo" spellcheck="false" autocomplete="off" placeholder="restic repo">
             <input id="d-pass" type="password" data-i18n-ph="ph_dest_pass" autocomplete="new-password" placeholder="restic password">
+            <div id="d-restic-hint" class="notice" hidden>
+              <div class="notice-msg" data-i18n="ui_dest_restic_hint">Repository: a local path, or a REST server as http://host:8000/repo (add user:password@ before the host if the server needs a login; the rest: prefix is optional). The password field is the restic repository password.</div>
+            </div>
             <button id="d-save" class="btn go block" type="button" data-i18n="save">Save</button>
           </div>
           <p class="nx-hint" data-i18n="dests_hint">Add a destination (local, SFTP, SMB, WebDAV, rclone, restic...).</p>
@@ -701,7 +721,7 @@
         </details>
         <details class="grp">
           <summary class="section-head nx-danger-t"><span class="sh-t" data-i18n="settings_reset">Reset / start fresh</span></summary>
-          <div class="nx-hint" data-i18n="settings_reset_hint">Choose what to wipe to start over. This is permanent and cannot be undone. Cloud remotes are never touched - only this module's own settings and local backups.</div>
+          <div class="nx-hint" data-i18n="settings_reset_hint">Choose what to wipe to start over. This is permanent and cannot be undone. Cloud remotes are never touched, only this module's own settings and local backups.</div>
           <label class="nx-cb"><input type="checkbox" id="set-reset-config"><span data-i18n="settings_reset_config">Reset settings (destinations, schedules, presets, credentials)</span></label>
           <label class="nx-cb"><input type="checkbox" id="set-reset-backups"><span data-i18n="settings_reset_backups">Delete all local backups</span></label>
           <button id="cfg-reset" class="btn danger block" type="button" data-i18n="settings_reset_btn">Reset selected</button>
@@ -843,6 +863,10 @@
         <label><input type="checkbox" class="switch" id="pw-deep"><span data-i18n="ui_deep_spoof">Also forge the initiating source (edits packages.xml, needs a reboot)</span></label>
         <div class="muted" data-i18n="ui_deep_spoof_note">Advanced. Makes the app look fully Play-installed (initiating package and source), not just the installer. The system package database is backed up first; the change applies after a reboot.</div>
       </div>
+      <div class="checks" id="pw-assys-row" hidden>
+        <label><input type="checkbox" class="switch" id="pw-assys"><span data-i18n="ui_assys">Restore as a system app (needs a reboot)</span></label>
+        <div class="muted" data-i18n="ui_assys_note">For an app that was a system app. The APK is mounted under /system, so it becomes a system app at the next reboot, and its data is restored then. Consider hiding it with HMA-OSS and its mount path with SUSFS.</div>
+      </div>
       <div class="notice warn" id="pw-overwrite-row" hidden>
         <label class="notice-toggle">
           <input type="checkbox" class="switch" id="pw-overwrite">
@@ -911,6 +935,7 @@
         <button class="btn" id="appbk-close" data-i18n="ui_close">Close</button>
         <button class="btn" id="appbk-items" data-i18n="appbk_items">Items and tags</button>
         <button class="btn" id="appbk-sysmount" data-i18n="ui_sysmount">Mount as system</button>
+        <button class="btn" id="appbk-installsource" data-i18n="ui_is">Install source</button>
         <button class="btn go" id="appbk-backup" data-i18n="backup">Back up</button>
       </div>
     </div>
@@ -940,6 +965,14 @@
       <div class="field">
         <label for="backup-dest" data-i18n="ui_backup_dest">Destination</label>
         <select id="backup-dest"></select>
+      </div>
+      <div class="notice warn" id="backup-ssaid-row">
+        <label class="notice-toggle">
+          <input type="checkbox" class="switch" id="backup-ssaid">
+          <span data-i18n="ui_ssaid_label">Include the device ID (SSAID)</span>
+          <span class="tag" data-i18n="ui_ssaid_optional">Optional</span>
+        </label>
+        <div class="notice-msg" data-i18n="msg_ssaid_warning">This backs up and, on restore, rewrites the device ID (SSAID / ANDROID_ID). It is optional and off by default. A restored value only takes effect after a reboot, and the previous value is always saved first so it can be rolled back.</div>
       </div>
       <input id="backup-pass" type="password" autocomplete="off" autocapitalize="off" spellcheck="false"
              hidden data-i18n-ph="backup_passphrase" placeholder="Encryption passphrase">
@@ -976,7 +1009,7 @@
         </div>
         <div class="field">
           <label for="ai-note" data-i18n="appitems_note">Note</label>
-          <div class="modal-msg" data-i18n="appitems_note_msg">A free-text note for this app - a reminder, a description, whatever helps you.</div>
+          <div class="modal-msg" data-i18n="appitems_note_msg">A free-text note for this app, a reminder, a description, whatever helps you.</div>
           <textarea id="ai-note" rows="2" data-i18n-ph="appitems_note_ph" placeholder="Note for this app"></textarea>
         </div>
         <div class="field">
@@ -1005,7 +1038,10 @@
         <label><input type="radio" name="sysmount-loc" id="sysmount-app" checked><span data-i18n="ui_sysmount_app">Regular system app (/system/app)</span></label>
         <label><input type="radio" name="sysmount-loc" id="sysmount-priv"><span data-i18n="ui_sysmount_priv">Privileged system app (/system/priv-app)</span></label>
       </div>
-      <div class="muted" data-i18n="ui_sysmount_note">This never changes the real /system partition. It adds the app through a VDBackup sub-module that the root manager mounts. Privileged apps may also need a privapp-permissions allowlist.</div>
+      <div class="muted" data-i18n="ui_sysmount_note">This never changes the real /system partition. It adds the app through a VDBackup sub-module that the root manager mounts. A privileged app gets its privapp-permissions allowlist written automatically.</div>
+      <div class="notice">
+        <div class="notice-msg" data-i18n="ui_mount_hide_note">A system app you add can reveal root. After mounting, hide it with HMA-OSS so it does not show in app lists, and add its mount path to SUSFS so the mount itself stays hidden.</div>
+      </div>
       <div id="sysmount-hint" class="muted"></div>
       <div class="modal-actions">
         <button class="btn" id="sysmount-cancel" data-i18n="ui_import_cancel">Cancel</button>
@@ -1014,15 +1050,56 @@
     </div>
   </div>
 
+  <!-- after mounting an app or an APK as a system app, point to HMA-OSS + SUSFS to hide it -->
+  <div id="mount-hide-modal" class="modal" hidden role="dialog" aria-modal="true">
+    <div class="modal-card">
+      <div class="modal-title" data-i18n="ui_mount_hide_title">Hide the mounted app</div>
+      <div class="modal-msg" id="mount-hide-status"></div>
+      <div class="modal-msg" data-i18n="ui_mount_hide_body">Hide it with HMA-OSS so it does not show in app lists or trip root detection, and add its mount path to SUSFS so the mount itself stays hidden. HMA-OSS and SUSFS do the hiding; this just points you there.</div>
+      <div class="pkg" id="mount-hide-loc"></div>
+      <div class="modal-actions">
+        <button class="btn" id="mount-hide-dismiss" data-i18n="companion_hma_dismiss">Got it</button>
+        <button class="btn go" id="mount-hide-add" data-i18n="companion_hma_add">Add to HMA-OSS list</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- set or clear an installed app's recorded install source -->
+  <div id="is-modal" class="modal" hidden role="dialog" aria-modal="true">
+    <div class="modal-card">
+      <div class="modal-title" data-i18n="ui_is_title">Install source</div>
+      <div class="modal-msg" id="is-sub"></div>
+      <div class="notice" id="is-tell" hidden>
+        <strong data-i18n="ui_is_tell_head">This app is a tell</strong>
+        <div data-i18n="ui_is_tell_body">It is a system app but still records a store as its installer. Real system apps have no install source. Clear it to match them.</div>
+      </div>
+      <div id="is-current" class="muted"></div>
+      <div class="checks">
+        <label><input type="radio" name="is-mode" id="is-clear" checked><span data-i18n="ui_is_clear">Clear it (look like a system app)</span></label>
+        <label><input type="radio" name="is-mode" id="is-store"><span data-i18n="ui_is_store">Set it to the Play Store (look store-installed)</span></label>
+      </div>
+      <div class="muted" data-i18n="ui_is_note">The install source is the app the system records as having installed this one. A sideloaded app records the shell or nothing; a Play app records the Play Store. Mounting an app as a system app but leaving a store source is a mismatch no real system app has, so clear the source on anything you make a system app. The package database is backed up first and the change applies after a reboot.</div>
+      <div class="modal-actions">
+        <button class="btn" id="is-cancel" data-i18n="ui_import_cancel">Cancel</button>
+        <button class="btn go" id="is-ok" data-i18n="ui_is_apply">Apply</button>
+      </div>
+    </div>
+  </div>
+
   <!-- folder browser (local destination path) -->
   <div id="dir-modal" class="modal" hidden role="dialog" aria-modal="true">
     <div class="modal-card">
-      <div class="modal-title" data-i18n="ui_dir_title">Choose a folder</div>
+      <div class="modal-title" id="dir-title" data-i18n="ui_dir_title">Choose a folder</div>
       <div id="dir-vols" class="vol-chips"></div>
       <div class="modal-msg" id="dir-path"></div>
       <ul id="dir-list" class="list"></ul>
+      <div id="dir-newrow" class="row" hidden>
+        <input id="dir-newname" class="grow" type="text" data-i18n-ph="ui_dir_newfolder_ph" placeholder="Folder name" autocomplete="off">
+        <button class="btn" id="dir-newok" data-i18n="ui_dir_create">Create</button>
+      </div>
       <div class="modal-actions">
         <button class="btn" id="dir-cancel" data-i18n="ui_import_cancel">Cancel</button>
+        <button class="btn" id="dir-new" data-i18n="ui_dir_newfolder">New folder</button>
         <button class="btn go" id="dir-use" data-i18n="ui_dir_use">Use this folder</button>
       </div>
     </div>
