@@ -712,5 +712,6 @@
   "nx_job_folders": "폴더",
   "nx_job_need_folder": "폴더를 하나 이상 추가하세요.",
   "settings_tg_parallel": "Telegram 병렬 전송",
-  "settings_tg_parallel_msg": "큰 백업은 여러 조각으로 나뉘어 Telegram과 주고받습니다. 동시에 전송할 조각 수입니다. 연결이 좋으면 많을수록 빠르며, 1은 한 번에 한 조각씩 보냅니다."
+  "settings_tg_parallel_msg": "큰 백업은 여러 조각으로 나뉘어 Telegram과 주고받습니다. 동시에 전송할 조각 수입니다. 연결이 좋으면 많을수록 빠르며, 1은 한 번에 한 조각씩 보냅니다.",
+  "msg_err_job_path": "파일 작업에는 절대 폴더 경로가 하나 이상 필요합니다."
 }

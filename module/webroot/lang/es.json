@@ -712,5 +712,6 @@
   "nx_job_folders": "Carpetas",
   "nx_job_need_folder": "Añade al menos una carpeta.",
   "settings_tg_parallel": "Transferencias paralelas de Telegram",
-  "settings_tg_parallel_msg": "Una copia grande se envía a Telegram y se descarga de él por partes. Se transfieren tantas partes a la vez: más es más rápido con una buena conexión, 1 envía una parte cada vez."
+  "settings_tg_parallel_msg": "Una copia grande se envía a Telegram y se descarga de él por partes. Se transfieren tantas partes a la vez: más es más rápido con una buena conexión, 1 envía una parte cada vez.",
+  "msg_err_job_path": "Una tarea de Archivos necesita al menos una ruta de carpeta absoluta."
 }

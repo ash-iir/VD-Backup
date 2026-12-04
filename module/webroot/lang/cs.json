@@ -712,5 +712,6 @@
   "nx_job_folders": "Složky",
   "nx_job_need_folder": "Přidejte alespoň jednu složku.",
   "settings_tg_parallel": "Paralelní přenosy Telegramu",
-  "settings_tg_parallel_msg": "Velká záloha se do Telegramu a z něj přenáší po částech. Tolik částí se přenáší najednou: více je rychlejší při dobrém připojení, 1 posílá jednu část po druhé."
+  "settings_tg_parallel_msg": "Velká záloha se do Telegramu a z něj přenáší po částech. Tolik částí se přenáší najednou: více je rychlejší při dobrém připojení, 1 posílá jednu část po druhé.",
+  "msg_err_job_path": "Úloha Soubory potřebuje alespoň jednu absolutní cestu ke složce."
 }

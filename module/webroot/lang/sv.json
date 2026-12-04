@@ -712,5 +712,6 @@
   "nx_job_folders": "Mappar",
   "nx_job_need_folder": "Lägg till minst en mapp.",
   "settings_tg_parallel": "Parallella Telegram-överföringar",
-  "settings_tg_parallel_msg": "En stor säkerhetskopia skickas till och från Telegram i delar. Så här många delar överförs samtidigt: fler går snabbare med bra anslutning, 1 skickar en del i taget."
+  "settings_tg_parallel_msg": "En stor säkerhetskopia skickas till och från Telegram i delar. Så här många delar överförs samtidigt: fler går snabbare med bra anslutning, 1 skickar en del i taget.",
+  "msg_err_job_path": "Ett Filer-jobb behöver minst en absolut mappsökväg."
 }

@@ -712,5 +712,6 @@
   "nx_job_folders": "Klasörler",
   "nx_job_need_folder": "En az bir klasör ekleyin.",
   "settings_tg_parallel": "Telegram paralel aktarımları",
-  "settings_tg_parallel_msg": "Büyük bir yedek Telegram'a parçalar halinde gönderilir ve oradan alınır. Bu kadar parça aynı anda aktarılır: iyi bir bağlantıda fazlası daha hızlıdır, 1 parçaları tek tek gönderir."
+  "settings_tg_parallel_msg": "Büyük bir yedek Telegram'a parçalar halinde gönderilir ve oradan alınır. Bu kadar parça aynı anda aktarılır: iyi bir bağlantıda fazlası daha hızlıdır, 1 parçaları tek tek gönderir.",
+  "msg_err_job_path": "Bir Dosyalar görevi en az bir mutlak klasör yolu gerektirir."
 }

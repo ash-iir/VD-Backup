@@ -712,5 +712,6 @@
   "nx_job_folders": "フォルダ",
   "nx_job_need_folder": "フォルダを1つ以上追加してください。",
   "settings_tg_parallel": "Telegram 並列転送",
-  "settings_tg_parallel_msg": "大きなバックアップは分割して Telegram との間で転送されます。同時に転送する分割数です。回線が良ければ多いほど速く、1 では1つずつ送ります。"
+  "settings_tg_parallel_msg": "大きなバックアップは分割して Telegram との間で転送されます。同時に転送する分割数です。回線が良ければ多いほど速く、1 では1つずつ送ります。",
+  "msg_err_job_path": "ファイルのジョブには少なくとも 1 つの絶対フォルダパスが必要です。"
 }

@@ -712,5 +712,6 @@
   "nx_job_folders": "Thư mục",
   "nx_job_need_folder": "Hãy thêm ít nhất một thư mục.",
   "settings_tg_parallel": "Truyền song song Telegram",
-  "settings_tg_parallel_msg": "Bản sao lưu lớn được truyền đến và từ Telegram theo từng phần. Số phần này được truyền cùng lúc: nhiều hơn sẽ nhanh hơn khi kết nối tốt, 1 gửi từng phần một."
+  "settings_tg_parallel_msg": "Bản sao lưu lớn được truyền đến và từ Telegram theo từng phần. Số phần này được truyền cùng lúc: nhiều hơn sẽ nhanh hơn khi kết nối tốt, 1 gửi từng phần một.",
+  "msg_err_job_path": "Tác vụ Tệp cần ít nhất một đường dẫn thư mục tuyệt đối."
 }

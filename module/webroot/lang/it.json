@@ -712,5 +712,6 @@
   "nx_job_folders": "Cartelle",
   "nx_job_need_folder": "Aggiungi almeno una cartella.",
   "settings_tg_parallel": "Trasferimenti Telegram paralleli",
-  "settings_tg_parallel_msg": "Un backup grande viaggia da e verso Telegram in più parti. Questo numero di parti viene trasferito insieme: di più è più veloce con una buona connessione, 1 invia una parte alla volta."
+  "settings_tg_parallel_msg": "Un backup grande viaggia da e verso Telegram in più parti. Questo numero di parti viene trasferito insieme: di più è più veloce con una buona connessione, 1 invia una parte alla volta.",
+  "msg_err_job_path": "Un'attività File richiede almeno un percorso di cartella assoluto."
 }

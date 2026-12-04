@@ -712,5 +712,6 @@
   "nx_job_folders": "Folder",
   "nx_job_need_folder": "Tambahkan minimal satu folder.",
   "settings_tg_parallel": "Transfer paralel Telegram",
-  "settings_tg_parallel_msg": "Cadangan besar dikirim ke dan dari Telegram dalam beberapa bagian. Sebanyak ini bagian ditransfer sekaligus: lebih banyak lebih cepat pada koneksi yang bagus, 1 mengirim satu bagian setiap kali."
+  "settings_tg_parallel_msg": "Cadangan besar dikirim ke dan dari Telegram dalam beberapa bagian. Sebanyak ini bagian ditransfer sekaligus: lebih banyak lebih cepat pada koneksi yang bagus, 1 mengirim satu bagian setiap kali.",
+  "msg_err_job_path": "Tugas Berkas memerlukan setidaknya satu jalur folder absolut."
 }

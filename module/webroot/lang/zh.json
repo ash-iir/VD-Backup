@@ -712,5 +712,6 @@
   "nx_job_folders": "文件夹",
   "nx_job_need_folder": "请至少添加一个文件夹。",
   "settings_tg_parallel": "Telegram 并行传输",
-  "settings_tg_parallel_msg": "大备份会分成多个部分在 Telegram 之间传输。此处为同时传输的部分数：网络良好时越多越快，设为 1 则一次只传一个部分。"
+  "settings_tg_parallel_msg": "大备份会分成多个部分在 Telegram 之间传输。此处为同时传输的部分数：网络良好时越多越快，设为 1 则一次只传一个部分。",
+  "msg_err_job_path": "文件任务至少需要一个绝对文件夹路径。"
 }

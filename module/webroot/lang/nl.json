@@ -712,5 +712,6 @@
   "nx_job_folders": "Mappen",
   "nx_job_need_folder": "Voeg minstens één map toe.",
   "settings_tg_parallel": "Parallelle Telegram-overdrachten",
-  "settings_tg_parallel_msg": "Een grote back-up gaat in delen naar en van Telegram. Zoveel delen worden tegelijk overgedragen: meer is sneller bij een goede verbinding, 1 verstuurt één deel tegelijk."
+  "settings_tg_parallel_msg": "Een grote back-up gaat in delen naar en van Telegram. Zoveel delen worden tegelijk overgedragen: meer is sneller bij een goede verbinding, 1 verstuurt één deel tegelijk.",
+  "msg_err_job_path": "Een Bestanden-taak heeft minstens één absoluut mappad nodig."
 }

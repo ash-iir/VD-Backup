@@ -712,5 +712,6 @@
   "nx_job_folders": "Foldery",
   "nx_job_need_folder": "Dodaj co najmniej jeden folder.",
   "settings_tg_parallel": "Równoległe transfery Telegram",
-  "settings_tg_parallel_msg": "Duża kopia jest przesyłana do i z Telegrama w częściach. Tyle części jest przesyłanych jednocześnie: więcej to szybciej przy dobrym połączeniu, 1 wysyła po jednej części."
+  "settings_tg_parallel_msg": "Duża kopia jest przesyłana do i z Telegrama w częściach. Tyle części jest przesyłanych jednocześnie: więcej to szybciej przy dobrym połączeniu, 1 wysyła po jednej części.",
+  "msg_err_job_path": "Zadanie Pliki wymaga co najmniej jednej bezwzględnej ścieżki folderu."
 }

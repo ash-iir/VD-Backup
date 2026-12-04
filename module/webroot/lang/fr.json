@@ -712,5 +712,6 @@
   "nx_job_folders": "Dossiers",
   "nx_job_need_folder": "Ajoutez au moins un dossier.",
   "settings_tg_parallel": "Transferts Telegram parallèles",
-  "settings_tg_parallel_msg": "Une grosse sauvegarde transite vers et depuis Telegram en plusieurs parties. Ce nombre de parties est transféré en même temps : plus est plus rapide avec une bonne connexion, 1 envoie une partie à la fois."
+  "settings_tg_parallel_msg": "Une grosse sauvegarde transite vers et depuis Telegram en plusieurs parties. Ce nombre de parties est transféré en même temps : plus est plus rapide avec une bonne connexion, 1 envoie une partie à la fois.",
+  "msg_err_job_path": "Une tâche Fichiers nécessite au moins un chemin de dossier absolu."
 }

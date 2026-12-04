@@ -712,5 +712,6 @@
   "nx_job_folders": "Pastas",
   "nx_job_need_folder": "Adicione pelo menos uma pasta.",
   "settings_tg_parallel": "Transferências paralelas do Telegram",
-  "settings_tg_parallel_msg": "Um backup grande vai e vem do Telegram em partes. Esta quantidade de partes é transferida ao mesmo tempo: mais é mais rápido com uma boa conexão, 1 envia uma parte de cada vez."
+  "settings_tg_parallel_msg": "Um backup grande vai e vem do Telegram em partes. Esta quantidade de partes é transferida ao mesmo tempo: mais é mais rápido com uma boa conexão, 1 envia uma parte de cada vez.",
+  "msg_err_job_path": "Uma tarefa de Arquivos precisa de pelo menos um caminho de pasta absoluto."
 }
