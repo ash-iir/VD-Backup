@@ -1,0 +1,9 @@
+{
+  "version": "v1.23.1",
+  "versionCode": 102301,
+  "zipUrl": "https://github.com/ash-iir/VD-Backup/releases/download/v1.23.1/VD-Backup-v1.23.1-x86_64-full.zip",
+  "changelog": "https://raw.githubusercontent.com/ash-iir/VD-Backup/main/CHANGELOG.md",
+  "notes": "",
+  "size": 72602140,
+  "sha256": "d149375884dcb632bde09b6f376a74bf811f0b55968e9da2770fb0fbd9aa3c8a"
+}
