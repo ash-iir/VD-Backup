@@ -306,7 +306,10 @@ ARGS="$(base64 -d < "$STATE/staging/args.$OPID" 2>/dev/null)"; rm -f "$STATE/sta
 # own oom score; children inherit it. Best-effort wakelock keeps the CPU alive with the
 # screen off. Both are released/harmless on exit.
 echo -1000 > /proc/$$/oom_score_adj 2>/dev/null || true
-echo "vdbackup_$OPID" > /sys/power/wake_lock 2>/dev/null || true
+# The wakelock carries a 2 h timeout (ns), re-armed on every progress write (progx), so a worker
+# that hangs or is killed without its EXIT trap can never keep the device awake for good.
+_arm_wakelock() { echo "vdbackup_$OPID 7200000000000" > /sys/power/wake_lock 2>/dev/null || true; }
+_arm_wakelock
 _release_wakelock() { echo "vdbackup_$OPID" > /sys/power/wake_unlock 2>/dev/null || true; }
 # Release the wakelock + restore state on EVERY exit path. The clean-exit path and the
 # termination signals all run through the single EXIT trap (cleanup). SIGKILL cannot be
@@ -353,11 +356,15 @@ jstr() { printf '%s' "$1" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g'; }
 progx() {
   # in a batch the n/of/cur fields carry the app position (app i of N), overriding the
   # per-op extras, so the UI shows overall progress while one worker drives the whole list.
+  # Telegram stream: uploads run alongside the build, so the build phases take 0-54% and the
+  # byte-based upload phase (tgs_finish) owns 55-99% instead of sitting at 95%
+  if [ "${TGS:-0}" = 1 ] && [ "${TGS_DRAIN:-0}" != 1 ] && [ "$1" -lt 95 ] 2>/dev/null; then set -- $(( $1 * 55 / 95 )) "$2" "$3" "$4" "$5" "$6" "$7" "$8"; fi
   if [ "${IN_BATCH:-0}" = 1 ]; then set -- "$1" "$2" "$3" "$4" "$5" "${BATCH_I:-0}" "${BATCH_N:-0}" "${BATCH_CUR:-}"; fi
   _pxn="$6"; case "$_pxn" in ''|*[!0-9]*) _pxn=0 ;; esac
   _pxo="$7"; case "$_pxo" in ''|*[!0-9]*) _pxo=0 ;; esac
   printf '{"opid":"%s","percent":%s,"phase":"%s","item":"%s","done":false,"rate":"%s","eta":"%s","n":%s,"of":%s,"cur":"%s"}\n' \
     "$OPID" "$1" "$(jstr "$2")" "$(jstr "$3")" "$(jstr "$4")" "$(jstr "$5")" "$_pxn" "$_pxo" "$(jstr "$8")" > "$PROG"
+  _arm_wakelock
   prog_notify "$1" "${8:-$3}"; }
 # Post (or replace) the notification <tag> as the shell user, which every ROM shows; a post
 # from uid 0 goes out as package "root" and some ROMs drop it without an error. Root is the
@@ -1150,6 +1157,30 @@ tg_upload() {
 # incremental Telegram backups (only data the channel does not hold yet is uploaded), see tginc.sh
 [ -f "$MODDIR/scripts/tginc.sh" ] && . "$MODDIR/scripts/tginc.sh"
 
+# Backup modes each destination type can run; the first one is the fallback. Keep in sync with
+# dest_modes in helper.sh (dests-list reports it per destination) and DEST_CAPS in scripts.js.
+#   full     : every type except restic (a restic dest only holds a repository)
+#   snapshot : restic only (do_snapshot needs the dest's repo)
+#   mirror   : local (rsync) and rclone (rclone sync); Telegram and the Drive companion
+#              store whole files by id, a 1:1 live sync is impossible there
+dest_modes() {   # <type>
+  case "$1" in
+    local|rclone)    echo "full mirror" ;;
+    restic)          echo "snapshot" ;;
+    gdrive|telegram) echo "full" ;;
+    *)               echo "full" ;;
+  esac
+}
+# A saved default, an old scheduled job or an API call may still name a mode the destination can
+# not run (e.g. Snapshot to Telegram, which used to fail late or silently keep a local copy only).
+# Fall back to the destination's own mode and say so in the audit trail.
+mode_for_dest() {   # uses/updates MODE, DTYPE
+  _mfd="$(dest_modes "$DTYPE")"
+  case " $_mfd " in *" $MODE "*) return 0 ;; esac
+  audit "mode $MODE not supported by $DTYPE destination ${DESTID:-local}, using ${_mfd%% *} ${PKG:-}"
+  MODE="${_mfd%% *}"
+}
+
 # resolve the destination (from dests/<id>.json) into DTYPE/DREMOTE/DPATH/DREPO
 resolve_dest() {
   DESTID="$(jget "$ARGS" '.dest')"; { [ -z "$DESTID" ] || [ "$DESTID" = null ]; } && DESTID=local
@@ -1534,6 +1565,7 @@ backup() {
 
   MODE="$(jget "$ARGS" '.mode')"; { [ -z "$MODE" ] || [ "$MODE" = null ]; } && MODE=full
   resolve_dest
+  mode_for_dest
   transport_guard "$MODE" || return
   [ "$MODE" = snapshot ] && { do_snapshot; return; }
   [ "$MODE" = mirror ]   && { do_mirror;   return; }
@@ -1604,8 +1636,39 @@ backup() {
   # /data, keep-local had no cleanup, remote_only cleaned only its staging. One EXIT trap drops
   # both and still runs cleanup (a batch subshell leaves cleanup to the parent); cleared on success.
   BK_FAIL="$DEST"
-  trap 'rm -rf "$BK_FAIL" "$STATE/staging/dump.$OPID" 2>/dev/null; [ "${IN_BATCH:-0}" = 1 ] || cleanup' EXIT
+  trap 'command -v tgs_abort >/dev/null 2>&1 && tgs_abort; rm -rf "$BK_FAIL" "$STATE/staging/dump.$OPID" 2>/dev/null; [ "${IN_BATCH:-0}" = 1 ] || cleanup' EXIT
   IFILE="$DEST/.items.jsonl"; : > "$IFILE"
+
+  # Telegram fast start (incremental on): every archive is handed to a background consumer the
+  # moment it is written (tginc.sh tgs_*), which lists the channel, chunks it and uploads its packs
+  # while the next archive is still being built, instead of waiting for the whole backup first.
+  # Remote-only: archives are written uncompressed (the packs are zstd-compressed for upload, and
+  # a compressed archive was decompressed again right away just to be chunked), hashed while they
+  # are written (tee), and each one is deleted as soon as it is chunked, so staging holds only a
+  # couple of archives. APKs use a light zstd level: their bytes barely shrink and only cost time.
+  TGS=0
+  if [ "$DTYPE" = telegram ] && [ -z "${TGNAME:-}" ] && command -v tgs_start >/dev/null 2>&1 && tgi_enabled; then
+    [ -x "$TGBIN" ] || { audit "telegram binary missing $PKG"; finish false ERR_TG_BIN; return; }
+    net_guard || return
+    tg_authed || { audit "telegram not authenticated $PKG"; finish false ERR_TG_AUTH; return; }
+    TGS_RM=0; remote_only && TGS_RM=1
+    if [ "$TGS_RM" = 1 ] && ! use_data_age && [ "$COMP" != none ]; then
+      audit "telegram incremental: archives built uncompressed (packs are compressed for upload) $PKG"; COMP=none
+    fi
+    APKLEVEL=3
+    TGI_VERIFY="$VERIFY"; TGI_INFLIGHT="$TG_PAR"; [ "$TGI_INFLIGHT" -le 2 ] || TGI_INFLIGHT=2
+    TGS_QKB="$(cfg .tg_queue_mb)"; case "$TGS_QKB" in ''|*[!0-9]*) TGS_QKB=1024 ;; esac
+    [ "$TGS_QKB" -ge 64 ] || TGS_QKB=64; [ "$TGS_QKB" -le 8192 ] || TGS_QKB=8192; TGS_QKB=$((TGS_QKB * 1024))
+    TG_LABEL=""; [ -n "${LABEL:-}" ] && [ "$LABEL" != "$PKG" ] && TG_LABEL="$LABEL"
+    tgs_start "$DEST" "${PKG}__${TS}_${VC}.vdbi.tar" "$PKG" || { audit "telegram stream start failed $PKG"; finish false ERR_TRANSFER; return; }
+    TGS=1
+  fi
+  # hand a finished archive to the Telegram consumer (no-op otherwise); 1 = the upload side failed
+  tgs_hand() {   # <file> <comp> <sha>
+    [ "$TGS" = 1 ] || return 0
+    tgs_put "$1" "$2" "$3" && return 0
+    audit "telegram incremental upload failed $PKG"; finish false ERR_TRANSFER; return 1
+  }
 
   emit_item() { # type archive comp enc orig stored sha ctx uid gid
     "$JQ" -n --arg type "$1" --arg archive "$2" --arg compression "$3" --arg encryption "$4" \
@@ -1633,9 +1696,14 @@ backup() {
     # A FATAL tar exit (>1, e.g. an unreadable node) yields a valid-but-short archive that the
     # readback below would pass. A sentinel captures it; a benign exit 1 (live file changed) is
     # ignored. Pairs with the readback, which catches a truncated write.
-    rm -f "$DEST/.trc"
+    rm -f "$DEST/.trc"; _tsha=""
     if use_data_age; then out="$out.age"; enc=age
       { exec_ns "$TAR" $TARC $EXCL -C "$parent" -c "$base" 2>/dev/null || { _tc=$?; [ "$_tc" -gt 1 ] && echo "$_tc" > "$DEST/.trc"; }; } | comp "$COMP" | enc_age "$out"
+    elif [ "$TGS" = 1 ]; then
+      # hash while writing: no separate full read just to compute the sha256
+      { exec_ns "$TAR" $TARC $EXCL -C "$parent" -c "$base" 2>/dev/null || { _tc=$?; [ "$_tc" -gt 1 ] && echo "$_tc" > "$DEST/.trc"; }; } | comp "$COMP" \
+        | tee "$out" | sha256sum | cut -d' ' -f1 > "$STATE/staging/tsha.$OPID"
+      _tsha="$(cat "$STATE/staging/tsha.$OPID" 2>/dev/null)"; rm -f "$STATE/staging/tsha.$OPID"
     else
       { exec_ns "$TAR" $TARC $EXCL -C "$parent" -c "$base" 2>/dev/null || { _tc=$?; [ "$_tc" -gt 1 ] && echo "$_tc" > "$DEST/.trc"; }; } | comp "$COMP" > "$out"
     fi
@@ -1646,13 +1714,18 @@ backup() {
     if [ "$enc" = age ]; then
       dec_age "$out" 2>/dev/null | { case "$COMP" in gzip) "$GZIP" -dc ;; lz4) "$ZSTD" -dq --format=lz4 -c ;; none) cat ;; *) "$ZSTD" -dqc ;; esac; } | exec_ns "$TAR" -t >/dev/null 2>&1 \
         || { audit "backup archive incomplete $typ $PKG"; finish false ERR_BACKUP_INCOMPLETE; return 1; }
+    elif [ "$COMP" = none ]; then
+      # a plain tar read from the file: tar seeks over member data, so this check costs almost nothing
+      "$TAR" -t -f "$out" >/dev/null 2>&1 \
+        || { audit "backup archive incomplete $typ $PKG"; finish false ERR_BACKUP_INCOMPLETE; return 1; }
     else
       decomp "$out" | exec_ns "$TAR" -t >/dev/null 2>&1 \
         || { audit "backup archive incomplete $typ $PKG"; finish false ERR_BACKUP_INCOMPLETE; return 1; }
     fi
     stored="$(stat -c %s "$out" 2>/dev/null || echo 0)"
-    sha="$(sha256sum "$out" 2>/dev/null | cut -d' ' -f1)"
+    if [ -n "$_tsha" ]; then sha="$_tsha"; else sha="$(sha256sum "$out" 2>/dev/null | cut -d' ' -f1)"; fi
     emit_item "$typ" "$(basename "$out")" "$COMP" "$enc" "$orig" "$stored" "$sha" "${ctx:-}" "$uid" "$gid"
+    tgs_hand "$out" "$COMP" "$sha" || return 1
   }
 
   # ART dexopt profiles: the app's compilation profiles (ref/<pkg> + cur/<u>/<pkg>) so a
@@ -1676,6 +1749,7 @@ backup() {
     fi
     stored="$(stat -c %s "$out" 2>/dev/null || echo 0)"; sha="$(sha256sum "$out" 2>/dev/null | cut -d' ' -f1)"
     emit_item profiles "$(basename "$out")" "$COMP" "$enc" 0 "$stored" "$sha" "" 0 0
+    tgs_hand "$out" "$COMP" "$sha" || return 1
   }
 
   # count selected items for "N of M" progress (apk + the five data trees)
@@ -1700,6 +1774,7 @@ backup() {
         an="${name}.zst"
       fi
       APKS="$(printf '%s' "$APKS" | "$JQ" --arg a "$an" '. + [$a]')"
+      tgs_hand "$DEST/$an" "" "" || return
     done
   fi
 
@@ -1710,7 +1785,7 @@ backup() {
   echo " $ITEMS " | grep -q ' external ' && { ITEMN=$(( ITEMN + 1 )); progx 65 external "$PKG" "" "" "$ITEMN" "$ITEMOF" external; archive_dir external "/data/media/$U/Android/data/$PKG" || return; }
   echo " $ITEMS " | grep -q ' obb '      && { ITEMN=$(( ITEMN + 1 )); progx 72 obb      "$PKG" "" "" "$ITEMN" "$ITEMOF" obb;      archive_dir obb      "/data/media/$U/Android/obb/$PKG" || return; }
   echo " $ITEMS " | grep -q ' media '    && { ITEMN=$(( ITEMN + 1 )); progx 80 media    "$PKG" "" "" "$ITEMN" "$ITEMOF" media;    archive_dir media    "/data/media/$U/Android/media/$PKG" || return; }
-  echo " $ITEMS " | grep -q ' data '     && archive_profiles   # ART profiles ride along with app data (best-effort)
+  if echo " $ITEMS " | grep -q ' data '; then archive_profiles || return; fi   # ART profiles ride along with app data (best-effort)
 
   # framework state (shell)
   prog 86 framework "$PKG"
@@ -1832,7 +1907,9 @@ backup() {
   # real verify: re-read each written archive from disk and re-hash it, comparing to
   # the sha256 the manifest recorded at write time (catches truncation / full disk /
   # silent corruption). Gated by .verify arg or cfg .verify, default on for Full.
-  if [ "$VERIFY" = true ]; then
+  # (Telegram stream: each archive was re-hashed against this sha by the consumer, and remote-only
+  # archives are already gone from staging, so this pass is skipped there)
+  if [ "$VERIFY" = true ] && [ "$TGS" != 1 ]; then
     prog 92 verify "$PKG"
     vn="$("$JQ" '.items | length' "$DEST/manifest.json")"; vi=0; VERR=""
     while [ "$vi" -lt "${vn:-0}" ]; do
@@ -1874,7 +1951,10 @@ backup() {
   # transfer the built backup to a remote destination when configured.
   # transfer_full already calls finish false + returns non-zero on failure;
   # do not overwrite that with success.
-  prog 95 transfer "$PKG"; transfer_full || return
+  [ "$TGS" = 1 ] || prog 95 transfer "$PKG"
+  if [ "$TGS" = 1 ]; then
+    tgs_finish || { audit "telegram incremental upload failed $PKG"; finish false ERR_TRANSFER; return; }
+  else transfer_full || return; fi
   # destination-authoritative: an APP backup lives at the dest only, so drop the internal copy.
   # local: list/restore/delete/info are dest-aware
   # via backup_roots. telegram: the channel is the index (list-remote), restore pulls by message-id,
@@ -3589,6 +3669,14 @@ do_install_source() {
   valid_pkg "$_isp" || { finish false ERR_BAD_PKG; return; }
   if install_source_set "$_isp" "$_ismd" "$_isin"; then finish true ERR_NONE; else finish false ERR_INSTALL_SOURCE; fi
 }
+# Backups yield to the foreground: nice 10 and the lowest best-effort I/O priority, inherited by
+# every tar/zstd/upload child, so the phone stays responsive during a long run. They still use the
+# CPU and disk fully when nothing else wants them. Config .low_priority false turns it off.
+if [ "$(cfg .low_priority)" != false ]; then
+  case "$VERB" in backup|backup-batch|path-backup|special-backup|adb-backup)
+    renice -n 10 -p $$ >/dev/null 2>&1; ionice -c 2 -n 7 -p $$ >/dev/null 2>&1 ;;
+  esac
+fi
 case "$VERB" in backup|backup-batch|restore|restore-batch|import|special-backup|special-restore|cloud-fetch|path-backup|path-restore|config-export|config-import|telegram-pull|rclone-pull|gdrive-pull) prog 2 preparing "" ;; esac
 case "$VERB" in
   backup)          backup ;;

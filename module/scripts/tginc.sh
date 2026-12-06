@@ -2,7 +2,7 @@
 # ======================================================================
 #  VD BACKUP  ::  incremental Telegram backups (content-addressed)
 #  SPDX-License-Identifier: AGPL-3.0-or-later
-#  Sourced by worker.sh (needs: TAR ZSTD JQ STATE OPID TG_STATE tg_cmd tg_ok tg_upload
+#  Sourced by worker.sh (needs: TAR ZSTD JQ STATE OPID TG_STATE TG_PART_MB DPATH tg_cmd tg_ok tg_upload
 #  tg_par_run cfg audit comp). Not executed on its own.
 # ======================================================================
 #
@@ -135,91 +135,205 @@ tgi_map() {   # <ids> <out> <snapshot name>
   _mr=$?; rm -rf "$_mw"; return $_mr
 }
 
-# drop index entries whose pack is gone; rebuild from snapshot maps when it ends up empty
-tgi_index_sync() {   # <w>
+# drop index entries whose pack is gone (one grep pass, no per-pack loop); rebuild from snapshot
+# maps when it ends up empty. With <pkg> (the streaming path) the full rebuild is skipped: only
+# the newest snapshot of that app is merged in (tgi_seed_pkg), so a reset or a new phone costs one
+# small download before the upload starts instead of one per snapshot in the channel.
+tgi_index_sync() {   # <w> [pkg]
   mkdir -p "$TGI_DIR" "$TGI_MAPS"; chmod 700 "$TGI_DIR" 2>/dev/null
   [ -f "$TGI_IDX" ] || : > "$TGI_IDX"
   # a line cut short (power loss mid-append) or garbage is dropped, never trusted as "known"
   grep -E '^[0-9a-f]{64} [0-9]+(,[0-9]+)*;$' "$TGI_IDX" > "$1/idx.ok"; mv -f "$1/idx.ok" "$TGI_IDX"
   : > "$1/dead"
-  cut -d' ' -f2 "$TGI_IDX" | sort -u | while IFS= read -r _ip; do
-    _ip="${_ip%;}"; [ -n "$_ip" ] || continue
-    tgi_all_live "$_ip" "$1/live" || printf ' %s;\n' "$_ip" >> "$1/dead"
-  done
+  cut -d' ' -f2 "$TGI_IDX" | tr -d ';' | sort -u > "$1/ipacks"
+  tr ',' '\n' < "$1/ipacks" | grep . | sort -u > "$1/iids"
+  if [ -s "$1/live" ]; then grep -v -x -F -f "$1/live" "$1/iids" > "$1/deadids"; else cp "$1/iids" "$1/deadids"; fi
+  # a pack entry is dead when any of its ids is gone (-w: "12" never matches inside "123")
+  if [ -s "$1/deadids" ]; then
+    grep -w -F -f "$1/deadids" "$1/ipacks" | sed 's/^/ /; s/$/;/' > "$1/dead"
+  fi
   if [ -s "$1/dead" ]; then grep -v -F -f "$1/dead" "$TGI_IDX" > "$1/idx.new"; mv -f "$1/idx.new" "$TGI_IDX"; fi
-  if [ ! -s "$TGI_IDX" ]; then
+  if [ ! -s "$TGI_IDX" ] && [ -z "${2:-}" ]; then
     tgi_snaps "$1" | while read -r _sn _si; do
       tgi_map "$_si" "$1/m.tsv" "$_sn" && cat "$1/m.tsv" >> "$1/idx.rb"
     done
-    if [ -s "$1/idx.rb" ]; then
-      : > "$1/rb.ok"
-      sort -u "$1/idx.rb" | while read -r _rh _ri; do
-        tgi_hex64 "$_rh" || continue
-        tgi_all_live "${_ri%;}" "$1/live" && printf '%s %s\n' "$_rh" "$_ri" >> "$1/rb.ok"
-      done
-      sort -u -k1,1 "$1/rb.ok" > "$TGI_IDX"
-      tgi_log "index rebuilt from snapshots ($(grep -c . "$TGI_IDX") chunks)"
-    fi
+    [ -s "$1/idx.rb" ] && tgi_merge "$1" "$1/idx.rb" && tgi_log "index rebuilt from snapshots ($(grep -c . "$TGI_IDX") chunks)"
   fi
+  [ -n "${2:-}" ] && tgi_seed_pkg "$1" "$2"
   cut -d' ' -f1 "$TGI_IDX" > "$1/known"
+}
+# merge map lines <file> into the index, keeping only chunks whose packs are all in the channel
+tgi_merge() {   # <w> <file>
+  : > "$1/rb.ok"
+  sort -u "$2" | grep -E '^[0-9a-f]{64} [0-9]+(,[0-9]+)*;$' > "$1/rb.in"
+  if [ -s "$1/rb.in" ]; then
+    cut -d' ' -f2 "$1/rb.in" | tr -d ';' | sort -u > "$1/rb.packs"
+    tr ',' '\n' < "$1/rb.packs" | grep . | sort -u | grep -v -x -F -f "$1/live" > "$1/rb.dead"
+    if [ -s "$1/rb.dead" ]; then
+      grep -w -F -f "$1/rb.dead" "$1/rb.packs" | sed 's/^/ /; s/$/;/' > "$1/rb.deadp"
+      grep -v -F -f "$1/rb.deadp" "$1/rb.in" > "$1/rb.ok"
+    else cp "$1/rb.in" "$1/rb.ok"; fi
+  fi
+  cat "$TGI_IDX" "$1/rb.ok" | sort -u -k1,1 > "$1/idx.m" && mv -f "$1/idx.m" "$TGI_IDX"
+}
+# lazy per-app seed: the newest snapshot of <pkg> whose map is not cached yet is fetched once and
+# its live chunks join the index, so an app's next backup dedups against its previous one even
+# after the index was lost
+tgi_seed_pkg() {   # <w> <pkg>
+  _sp="$(printf '%s' "$2" | sed 's/[.]/\\./g')"
+  _sl="$(tgi_snaps "$1" | grep "^${_sp}__" | sort -r | head -1)"
+  [ -n "$_sl" ] || return 0
+  _ssn="${_sl%% *}"; _ssi="${_sl#* }"
+  [ -s "$TGI_MAPS/${_ssi}_$_ssn.tsv" ] && [ -s "$TGI_IDX" ] && return 0
+  tgi_map "$_ssi" "$1/seed.tsv" "$_ssn" || return 0
+  tgi_merge "$1" "$1/seed.tsv"; tgi_log "index seeded from $_ssn"
 }
 
 # ---- packing ----
-tgi_pack_flush() {   # <w>; upload the pending pack (if any) and index its chunks
+# A full pack is compressed here and then uploaded in the background (tgi_up_job), so chunking
+# goes on while the network works. At most TGI_INFLIGHT packs wait on disk or upload at a time
+# (bounded queue: staging never holds more than that many packs). The first packs of a run are
+# small (16, 32, 64 MiB, then .tg_inc_pack_mb) so the first upload starts within seconds.
+tgi_pack_limit() {   # current pack size limit in KiB
+  _pl=$((16 << ${TGI_FLUSHN:-0})); [ "$_pl" -le "$TGI_PACK_MB" ] || _pl="$TGI_PACK_MB"
+  printf '%s' $((_pl * 1024))
+}
+# upload one pack in the background with a private copy of the session (concurrent processes
+# must never rewrite the one session file); no --opid, so parallel jobs never share a progress file.
+# One retry after a pause, so a short network drop or a FLOOD_WAIT does not fail the backup.
+tgi_up_job() (   # <w> <k>
+  _jd="$1/up.$2"; _js="$TG_STATE/par.$OPID.pk$2"
+  echo 0 > /proc/self/oom_score_adj 2>/dev/null   # under memory pressure the uploader goes before system apps
+  rm -rf "$_js"
+  mkdir -p "$_js/creds" "$_js/dests" && chmod 700 "$_js" && cp "$TG_STATE/creds/telegram.session" "$_js/creds/" || { : > "$_jd/fail"; exit 1; }
+  cp "$TG_STATE/dests/telegram.json" "$_js/dests/" 2>/dev/null
+  TG_STATE="$_js"; TG_LABEL=""
+  _jn="$(cat "$_jd/name")"; _jt=0
+  while [ "$_jt" -lt 2 ]; do
+    _jsz="$(stat -c %s "$_jd/f/$_jn" 2>/dev/null)"
+    if [ -n "$_jsz" ] && [ "$_jsz" -le $((TG_PART_MB * 1048576)) ] 2>/dev/null; then
+      _jo="$(tg_cmd upload --dir "$_jd/f")"
+      tg_ok "$_jo" && TG_IDS="$(printf '%s' "$_jo" | "$JQ" -r '.uploaded[0].message_id // empty' 2>/dev/null)" || TG_IDS=""
+    else
+      TG_IDS=""; tg_upload "$_jd/f" "$_jn" >/dev/null 2>&1 || TG_IDS=""
+    fi
+    if tgi_ids_ok "$TG_IDS"; then printf '%s\n' "$TG_IDS" > "$_jd/ids"; rm -rf "$_js"; exit 0; fi
+    _jt=$((_jt + 1)); [ "$_jt" -lt 2 ] && sleep 15
+  done
+  rm -rf "$_js"; : > "$_jd/fail"; exit 1
+)
+# collect finished uploads: index their chunks; <all> waits for every job. 1 = an upload failed.
+tgi_pack_reap() {   # <w> [all]
+  _rf=0
+  for _rd in "$1"/up.*; do
+    [ -d "$_rd" ] || continue
+    if [ -f "$_rd/ids" ]; then
+      _rids="$(cat "$_rd/ids")"
+      sed "s/\$/ $_rids;/" "$_rd/list" >> "$TGI_IDX"
+      printf '%s\n' "$_rids" >> "$1/newpacks"
+      _rkb="$(cat "$_rd/kb" 2>/dev/null)"; case "$_rkb" in ''|*[!0-9]*) _rkb=0 ;; esac
+      TGI_UPKB=$(( ${TGI_UPKB:-0} + _rkb ))
+      TGI_UPDONE=$(( ${TGI_UPDONE:-0} + 1 )); rm -rf "$_rd"
+    elif [ -f "$_rd/fail" ]; then _rf=1; rm -rf "$_rd"
+    elif [ -f "$_rd/pid" ] && ! kill -0 "$(cat "$_rd/pid")" 2>/dev/null && [ ! -f "$_rd/ids" ]; then
+      _rf=1; rm -rf "$_rd"   # the job died without a result
+    fi
+  done
+  if [ "${2:-}" = all ]; then
+    while [ -n "$(ls -d "$1"/up.* 2>/dev/null)" ]; do
+      sleep 1
+      tgi_pack_reap "$1" || _rf=1
+    done
+  fi
+  [ "$_rf" = 0 ] || tgi_log "pack upload failed"
+  tgi_progress
+  return $_rf
+}
+tgi_inflight() { ls -d "$1"/up.* 2>/dev/null | grep -c .; }
+# progress for the producer (tgs_finish): "<packs up> <packs> <KiB up> <KiB sealed> <KiB pending>
+# <epoch of first pack> <chunking done 0|1>", all KiB so mksh 32-bit math holds up to 2 TiB
+tgi_progress() {
+  [ -n "${TGI_PROGF:-}" ] || return 0
+  printf '%s %s %s %s %s %s %s\n' "${TGI_UPDONE:-0}" "${TGI_PKN:-0}" "${TGI_UPKB:-0}" "${TGI_SEALKB:-0}" "${TGI_PKB:-0}" \
+    "${TGI_T0:-0}" "${TGI_CHDONE:-0}" > "$TGI_PROGF.t" && mv -f "$TGI_PROGF.t" "$TGI_PROGF"; :
+}
+tgi_pack_flush() {   # <w>; seal the pending pack (if any) and hand it to a background upload
   [ -n "$(ls "$1/pk" 2>/dev/null)" ] || return 0
+  tgi_pack_reap "$1" || return 1
+  while [ "$(tgi_inflight "$1")" -ge "${TGI_INFLIGHT:-2}" ]; do
+    sleep 1; tgi_pack_reap "$1" || return 1
+  done
   _pn="vdbp_$(date -u +%Y%m%dT%H%M%SZ)_$(tr -dc 'a-z0-9' </dev/urandom 2>/dev/null | head -c 10)"
   case "$_pn" in *_) _pn="${_pn}p$$x${TGI_PKN:-0}" ;; esac; TGI_PKN=$(( ${TGI_PKN:-0} + 1 )); _pn="$_pn.vdbp.tar.zst"
-  rm -rf "$1/up"; mkdir -p "$1/up"
-  "$TAR" -C "$1/pk" -c -f - . | "$ZSTD" -q -3 > "$1/up/$_pn" || return 1
-  TG_IDS="$( TG_LABEL=""; tg_upload "$1/up" "$_pn" >/dev/null 2>&1 && printf '%s' "$TG_IDS" )"
-  [ -n "$TG_IDS" ] || { tgi_log "pack upload failed"; return 1; }
-  tgi_ids_ok "$TG_IDS" || return 1
-  ls "$1/pk" | while IFS= read -r _ph; do printf '%s %s;\n' "$_ph" "$TG_IDS"; done >> "$TGI_IDX"
-  printf '%s\n' "$TG_IDS" >> "$1/newpacks"
-  rm -rf "$1/pk" "$1/up"; mkdir -p "$1/pk"; TGI_PKB=0
+  _pk="$1/up.$TGI_PKN"; rm -rf "$_pk"; mkdir -p "$_pk/f" || return 1
+  ls "$1/pk" > "$_pk/list"
+  printf '%s' "$_pn" > "$_pk/name"
+  # level 3: the chunks are mostly media/APK bytes that do not shrink much more, so a higher level
+  # only burns CPU and battery before the upload
+  "$TAR" -C "$1/pk" -c -f - . | "$ZSTD" -q -3 > "$_pk/f/$_pn" || return 1
+  _pkb="$(du -k "$_pk/f/$_pn" 2>/dev/null | cut -f1)"; case "$_pkb" in ''|*[!0-9]*) _pkb=0 ;; esac
+  printf '%s' "$_pkb" > "$_pk/kb"; TGI_SEALKB=$(( ${TGI_SEALKB:-0} + _pkb ))
+  [ "${TGI_T0:-0}" != 0 ] || TGI_T0="$(date +%s)"
+  rm -rf "$1/pk"; mkdir -p "$1/pk"; TGI_PKB=0; TGI_FLUSHN=$(( ${TGI_FLUSHN:-0} + 1 ))
+  tgi_up_job "$1" "$TGI_PKN" &
+  echo "$!" > "$_pk/pid"
+  tgi_progress
 }
-# hash the chunk files <dir>/c.* in order, record them in the recipe, stage the new ones
+# hash the chunk files <dir>/c.* in order, record them in the recipe, stage the new ones.
+# Sizes come from one stat call for the whole member (no per-chunk stat).
 tgi_take_chunks() {   # <w> <recipe>
   ls "$1/ck" 2>/dev/null | grep -q . || return 0
   ( cd "$1/ck" && sha256sum c.* ) > "$1/ck.sum" || return 1
+  ( cd "$1/ck" && stat -c '%s' c.* ) > "$1/ck.sz" || return 1
   # new = not in the index/known list (one grep for the whole member), marked as files
   rm -rf "$1/nw"; mkdir -p "$1/nw"
   if [ -s "$1/known" ]; then cut -d' ' -f1 "$1/ck.sum" | sort -u | grep -v -x -F -f "$1/known" > "$1/ck.new" 2>/dev/null
   else cut -d' ' -f1 "$1/ck.sum" | sort -u > "$1/ck.new"; fi
   ( cd "$1/nw" && xargs touch < "$1/ck.new" ) 2>/dev/null
-  while read -r _ch _cf; do
+  _tl="$(tgi_pack_limit)"
+  paste -d' ' "$1/ck.sum" "$1/ck.sz" > "$1/ck.all" || return 1
+  while read -r _ch _cf _cs; do
     _cf="${_cf#\*}"; tgi_hex64 "$_ch" || return 1
     printf 'C %s\n' "$_ch" >> "$2"; printf '%s\n' "$_ch" >> "$1/refs"
     if [ -f "$1/nw/$_ch" ]; then
       rm -f "$1/nw/$_ch"
-      _cs="$(stat -c %s "$1/ck/$_cf")"
       mv "$1/ck/$_cf" "$1/pk/$_ch" || return 1
       printf '%s\n' "$_ch" >> "$1/known"
       TGI_PKB=$((TGI_PKB + (_cs + 1023) / 1024))
-      if [ "$TGI_PKB" -ge $((TGI_PACK_MB * 1024)) ]; then tgi_pack_flush "$1" || return 1; fi
+      if [ "$TGI_PKB" -ge "$_tl" ]; then tgi_pack_flush "$1" || return 1; _tl="$(tgi_pack_limit)"; fi
     fi
-  done < "$1/ck.sum"
+  done < "$1/ck.all"
   rm -rf "$1/ck" "$1/nw"; mkdir -p "$1/ck"
 }
 
-# cut one backup file into its recipe + literal bytes
-tgi_file() {   # <w> <file> <name> <comp>
-  _fw="$1"; _ff="$2"; _fn="$3"; _fc="$4"
+# cut one backup file into its recipe + literal bytes. <sha> (optional) is the sha256 the
+# manifest recorded for the stored file: with TGI_VERIFY=true the file is re-hashed and must match
+# (this read replaces the separate verify pass), otherwise it is trusted. An uncompressed .tar is
+# read in place (no decompressed copy, and tar -tvR seeks over the member data).
+tgi_file() {   # <w> <file> <name> <comp> [sha]
+  _fw="$1"; _ff="$2"; _fn="$3"; _fc="$4"; _fsha="${5:-}"
+  tgi_hex64 "$_fsha" || _fsha=""
   _fr="$_fw/snap/r/$_fn.r"; _fl="$_fw/snap/l/$_fn.l"; : > "$_fl"
-  _fk=raw
-  case "$_fn" in *.age) : ;; *.tar|*.tar.zst|*.tar.gz|*.tar.lz4) _fk=tar ;; esac
+  _fk=raw; _fu="$_fw/u.tar"
+  case "$_fn" in *.age) : ;; *.tar) _fk=tar; _fu="$_ff" ;; *.tar.zst|*.tar.gz|*.tar.lz4) _fk=tar ;; esac
+  if [ -n "$_fsha" ] && [ "${TGI_VERIFY:-false}" = true ]; then
+    [ "$(sha256sum "$_ff" | cut -d' ' -f1)" = "$_fsha" ] || { tgi_log "verify mismatch $_fn"; return 1; }
+  fi
   if [ "$_fk" = tar ]; then
-    decomp "$_ff" > "$_fw/u.tar" 2>/dev/null && "$TAR" -t -v -R --numeric-owner -f "$_fw/u.tar" > "$_fw/u.lst" 2>/dev/null \
-      && grep -q '^block [0-9][0-9]*: ' "$_fw/u.lst" || _fk=raw
+    { [ "$_fu" = "$_ff" ] || decomp "$_ff" > "$_fu" 2>/dev/null; } && "$TAR" -t -v -R --numeric-owner -f "$_fu" > "$_fw/u.lst" 2>/dev/null \
+      && grep -q '^block [0-9][0-9]*: ' "$_fw/u.lst" || { _fk=raw; _fu="$_fw/u.tar"; }
   fi
   if [ "$_fk" = raw ]; then
-    _fs="$(stat -c %s "$_ff")"; _fh="$(sha256sum "$_ff" | cut -d' ' -f1)"
+    _fs="$(stat -c %s "$_ff")"
+    if [ -n "$_fsha" ]; then _fh="$_fsha"; else _fh="$(sha256sum "$_ff" | cut -d' ' -f1)"; fi
     printf 'H %s %s raw -\n' "$_fh" "$_fs" > "$_fr"
     if [ "${#_fs}" -le 5 ] && [ "$_fs" -lt "$TGI_SMALL" ]; then cp "$_ff" "$_fl"; printf 'W\n' >> "$_fr"
     else split -b "${TGI_CHUNK_KB}k" -a 6 "$_ff" "$_fw/ck/c." || return 1; tgi_take_chunks "$_fw" "$_fr" || return 1; fi
     rm -f "$_fw/u.tar" "$_fw/u.lst"; return 0
   fi
-  _fs="$(stat -c %s "$_fw/u.tar")"; _fh="$(sha256sum "$_fw/u.tar" | cut -d' ' -f1)"
+  _fs="$(stat -c %s "$_fu")"
+  # the uncompressed stream of a plain .tar is the stored file itself, so its sha is known
+  if [ "$_fu" = "$_ff" ] && [ -n "$_fsha" ]; then _fh="$_fsha"; else _fh="$(sha256sum "$_fu" | cut -d' ' -f1)"; fi
   tgi_codec_ok "$_fc" || _fc="$(tgi_codec_ext "$_fn")"
   printf 'H %s %s tar %s\n' "$_fh" "$_fs" "$_fc" > "$_fr"
   # plan: "L <blk> <nblk>" literal region, "D <blk> <nblk>" chunked data region (512-byte blocks)
@@ -249,16 +363,17 @@ tgi_file() {   # <w> <file> <name> <comp>
   _flb=0   # literal file size in blocks
   while read -r _pt _pb _pc; do
     case "$_pt" in
-      L) dd if="$_fw/u.tar" bs=512 skip="$_pb" count="$_pc" 2>/dev/null >> "$_fl" || return 1
+      L) dd if="$_fu" bs=512 skip="$_pb" count="$_pc" 2>/dev/null >> "$_fl" || return 1
          printf 'B %s %s\n' "$_flb" "$_pc" >> "$_fr"; _flb=$((_flb + _pc)) ;;
-      D) dd if="$_fw/u.tar" bs=512 skip="$_pb" count="$_pc" 2>/dev/null | split -b "${TGI_CHUNK_KB}k" -a 6 - "$_fw/ck/c." || return 1
+      D) dd if="$_fu" bs=512 skip="$_pb" count="$_pc" 2>/dev/null | split -b "${TGI_CHUNK_KB}k" -a 6 - "$_fw/ck/c." || return 1
          tgi_take_chunks "$_fw" "$_fr" || return 1 ;;
     esac
   done < "$_fw/u.plan"
   if [ "$_ftb" != 0 ]; then
-    tail -c "$_ftb" "$_fw/u.tar" > "$_fw/u.tail"; cp "$_fw/u.tail" "$_fl.t"; printf 'T\n' >> "$_fr"; rm -f "$_fw/u.tail"
+    tail -c "$_ftb" "$_fu" > "$_fw/u.tail"; cp "$_fw/u.tail" "$_fl.t"; printf 'T\n' >> "$_fr"; rm -f "$_fw/u.tail"
   fi
-  rm -f "$_fw/u.tar" "$_fw/u.lst" "$_fw/u.plan"
+  [ "$_fu" = "$_ff" ] || rm -f "$_fu"
+  rm -f "$_fw/u.lst" "$_fw/u.plan"
 }
 
 # one incremental run at a time per device (the index and GC are shared); a lock left by a
@@ -297,44 +412,187 @@ tgi_lock() {
 tgi_unlock() { case "$TGI_LOCKMODE" in flock) exec 9>&- ;; dir) rm -rf "$TGI_DIR/lock" ;; esac; TGI_LOCKMODE=""; }
 
 # ---- backup ----
-# <dest dir> <snapshot name>; 0 = snapshot stored
+# <dest dir> <snapshot name>; 0 = snapshot stored (whole finished backup dir, the classic path)
 tgi_backup() {
   tgi_lock || { tgi_log "lock busy"; return 1; }
   tgi_backup_locked "$@"; _blr=$?
   tgi_unlock; return $_blr
 }
+tgi_work() {   # <w>; fresh work dir
+  rm -rf "$1"; mkdir -p "$1/snap/r" "$1/snap/l" "$1/pk" "$1/ck" "$1/out" && chmod 700 "$1" || return 1
+  TGI_PKB=0; TGI_PKN=0; TGI_FLUSHN=0; TGI_UPDONE=0; TGI_UPKB=0; TGI_SEALKB=0; TGI_T0=0; TGI_CHDONE=0; : > "$1/refs"; : > "$1/newpacks"; : > "$1/done.lst"
+}
+# a dir entry that is safe to chunk, by name (regular file, flat, plain name)
+tgi_entry_ok() { [ -f "$1" ] && [ ! -L "$1" ] && tgi_name_ok "${1##*/}"; }
 tgi_backup_locked() {
   tgi_conf
   tgi_name_ok "$2" || return 2
   _bd="$1"; _bn="$2"
-  _bw="$STATE/staging/tgi.$OPID"; rm -rf "$_bw"; mkdir -p "$_bw/snap/r" "$_bw/snap/l" "$_bw/pk" "$_bw/ck" "$_bw/out"
-  chmod 700 "$_bw"
-  TGI_PKB=0; : > "$_bw/refs"; : > "$_bw/newpacks"
+  _bw="$STATE/staging/tgi.$OPID"; tgi_work "$_bw" || return 1
   tgi_remote "$_bw" || { tgi_log "list-remote failed"; rm -rf "$_bw"; return 1; }
   tgi_index_sync "$_bw"
   for _bf in "$_bd"/* "$_bd"/.[!.]*; do
     [ -e "$_bf" ] || [ -L "$_bf" ] || continue
-    _bb="${_bf##*/}"
-    { [ -f "$_bf" ] && [ ! -L "$_bf" ] && tgi_name_ok "$_bb"; } || { tgi_log "not incremental-safe: $_bb"; rm -rf "$_bw"; return 2; }
-    _bc="$("$JQ" -r --arg a "$_bb" '[.items[]? | select(.archive==$a) | .compression][0] // empty' "$_bd/manifest.json" 2>/dev/null)"
-    tgi_file "$_bw" "$_bf" "$_bb" "$_bc" || { tgi_log "chunking failed $_bb"; rm -rf "$_bw"; return 1; }
+    tgi_entry_ok "$_bf" || { tgi_log "not incremental-safe: ${_bf##*/}"; rm -rf "$_bw"; return 2; }
   done
-  tgi_pack_flush "$_bw" || { rm -rf "$_bw"; return 1; }
+  tgi_rest "$_bw" "$_bd" || { tgi_pack_reap "$_bw" all; rm -rf "$_bw"; return 1; }
+  tgi_seal "$_bw" "$_bn"; _blr=$?
+  rm -rf "$_bw"; return $_blr
+}
+# chunk every file of <dir> not in <w>/done.lst (manifest lookups for the codec)
+tgi_rest() {   # <w> <dir>
+  for _bf in "$2"/* "$2"/.[!.]*; do
+    [ -e "$_bf" ] || [ -L "$_bf" ] || continue
+    _bb="${_bf##*/}"
+    grep -q -x -F "$_bb" "$1/done.lst" && continue
+    tgi_entry_ok "$_bf" || { tgi_log "not incremental-safe: $_bb"; return 1; }
+    _bc="$("$JQ" -r --arg a "$_bb" '[.items[]? | select(.archive==$a) | .compression][0] // empty' "$2/manifest.json" 2>/dev/null)"
+    tgi_file "$1" "$_bf" "$_bb" "$_bc" || { tgi_log "chunking failed $_bb"; return 1; }
+    printf '%s\n' "$_bb" >> "$1/done.lst"
+  done
+}
+# flush the last pack, wait for every upload, then build, upload and index the snapshot + GC
+tgi_seal() {   # <w> <snapshot name>
+  _bw="$1"; _bn="$2"
+  tgi_pack_flush "$_bw" || { tgi_pack_reap "$_bw" all; return 1; }
+  tgi_pack_reap "$_bw" all || return 1
   sort -u "$_bw/refs" > "$_bw/refs.u"
   if [ -s "$_bw/refs.u" ]; then
     sed 's/$/ /' "$_bw/refs.u" > "$_bw/refs.p"
     grep -F -f "$_bw/refs.p" "$TGI_IDX" | sort -u -k1,1 > "$_bw/snap/map.tsv"
   else : > "$_bw/snap/map.tsv"; fi
-  [ "$(grep -c . "$_bw/snap/map.tsv")" = "$(grep -c . "$_bw/refs.u")" ] || { tgi_log "map incomplete"; rm -rf "$_bw"; return 1; }
+  [ "$(grep -c . "$_bw/snap/map.tsv")" = "$(grep -c . "$_bw/refs.u")" ] || { tgi_log "map incomplete"; return 1; }
   "$JQ" -n --arg f "$TGI_FMT" --arg n "$_bn" --argjson ck "$TGI_CHUNK_KB" --arg at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
     --argjson nc "$(grep -c . "$_bw/refs.u")" '{format:$f, name:$n, chunk_kb:$ck, chunks:$nc, created_at:$at}' > "$_bw/snap/meta.json"
-  "$TAR" -C "$_bw/snap" -c -f - . | "$ZSTD" -q -9 > "$_bw/out/$_bn" || { rm -rf "$_bw"; return 1; }
+  "$TAR" -C "$_bw/snap" -c -f - . | "$ZSTD" -q -9 > "$_bw/out/$_bn" || return 1
   TG_IDS="$( tg_upload "$_bw/out" "$_bn" >/dev/null 2>&1 && printf '%s' "$TG_IDS" )"
-  [ -n "$TG_IDS" ] || { tgi_log "snapshot upload failed $_bn"; rm -rf "$_bw"; return 1; }
+  [ -n "$TG_IDS" ] || { tgi_log "snapshot upload failed $_bn"; return 1; }
   tgi_ids_ok "$TG_IDS" && { mkdir -p "$TGI_MAPS"; cp "$_bw/snap/map.tsv" "$TGI_MAPS/${TG_IDS}_$_bn.tsv"; }
   tgi_log "snapshot $_bn stored: $(grep -c . "$_bw/refs.u") chunks, $(grep -c . "$_bw/newpacks") new pack(s)"
   tgi_gc "$_bw" || tgi_log "gc skipped"
-  rm -rf "$_bw"; return 0
+  return 0
+}
+
+# ---- streaming (fast start) ----
+# The classic path waited for the whole app backup (every archive, compressed, read back, hashed,
+# verified) before it even listed the channel. Here a background consumer starts at once: it lists
+# the channel and syncs the index while the first archive is still being written, then chunks each
+# archive the moment the producer (backup()) finishes it, and its packs upload while the next
+# archive is built. Producer -> consumer is a bounded queue (by pending size), consumer -> network
+# is bounded by TGI_INFLIGHT packs, so disk use stays at a few archives + a few packs.
+# Producer API: tgs_start <dir> <name> <pkg>, tgs_put <file> <comp> <sha>, tgs_finish, tgs_abort.
+tgs_start() {
+  tgi_conf; tgi_name_ok "$2" || return 1
+  TGS_W="$STATE/staging/tgi.$OPID"; tgi_work "$TGS_W" || return 1
+  : > "$TGS_W/q"; echo 0 > "$TGS_W/qdone"; TGS_PARENT=$$
+  ( tgs_consumer "$1" "$2" "$3" ) &
+  TGS_PID=$!
+}
+tgs_alive() { [ -n "${TGS_PID:-}" ] && kill -0 "$TGS_PID" 2>/dev/null && [ ! -f "$TGS_W/rc" ]; }
+# queue line: "<name> <comp|-> <sha|-> <KiB>". The producer waits only while more than one archive
+# is pending AND the pending archives exceed TGS_QKB KiB (.tg_queue_mb, default 1024), so small
+# items (APKs, profiles) never stall it and a slow network can not fill the staging disk.
+tgs_put() {   # <file> <comp> <sha>; returns 1 when the consumer has failed
+  tgs_alive || return 1
+  _qk="$(du -k "$1" 2>/dev/null | cut -f1)"; case "$_qk" in ''|*[!0-9]*) _qk=0 ;; esac
+  printf '%s %s %s %s\n' "${1##*/}" "${2:--}" "${3:--}" "$_qk" >> "$TGS_W/q"
+  while :; do
+    tgs_alive || return 1
+    _qd="$(cat "$TGS_W/qdone" 2>/dev/null)"; case "$_qd" in ''|*[!0-9]*) _qd=0 ;; esac
+    _qp=0; _qkb=0
+    while read -r _q1 _q2 _q3 _q4; do
+      _qp=$((_qp + 1)); [ "$_qp" -le "$_qd" ] && continue
+      case "$_q4" in ''|*[!0-9]*) _q4=0 ;; esac; _qkb=$((_qkb + _q4))
+    done < "$TGS_W/q"
+    { [ $((_qp - _qd)) -le 1 ] || [ "$_qkb" -le "${TGS_QKB:-1048576}" ]; } && return 0
+    sleep 1
+  done
+}
+# 32-bit safe human formats: <KiB> -> "123 MiB", <seconds> -> "45s" / "3m12s" / "1h05m"
+tgs_mib() { printf '%s MiB' $(( ($1 + 512) / 1024 )); }
+tgs_dur() {
+  if [ "$1" -lt 60 ]; then printf '%ss' "$1"
+  elif [ "$1" -lt 3600 ]; then printf '%sm%02ds' $(($1 / 60)) $(($1 % 60))
+  else printf '%sh%02dm' $(($1 / 3600)) $(($1 % 3600 / 60)); fi
+}
+# Upload phase: the bar moves by bytes (packs uploaded / data to upload), with the measured rate
+# and time remaining. The data to upload is exact once chunking is done; before that it also
+# counts the archives still queued (an upper bound, dedup only makes it smaller). The producer's
+# own phases are scaled into 0-54% while streaming (progx), so this phase owns 55-99%.
+tgs_finish() {   # 0 = snapshot stored
+  [ -n "${TGS_PID:-}" ] || return 1
+  : > "$TGS_W/end"; TGS_DRAIN=1
+  while kill -0 "$TGS_PID" 2>/dev/null; do
+    _tp="$(cat "$TGS_W/prog" 2>/dev/null)"; set -- $_tp
+    _fup="${3:-0}"; _fseal="${4:-0}"; _fpend="${5:-0}"; _ft0="${6:-0}"; _fdone="${7:-0}"
+    _fq=0
+    if [ "$_fdone" != 1 ]; then
+      _qd="$(cat "$TGS_W/qdone" 2>/dev/null)"; case "$_qd" in ''|*[!0-9]*) _qd=0 ;; esac; _qp=0
+      while read -r _q1 _q2 _q3 _q4; do
+        _qp=$((_qp + 1)); [ "$_qp" -le "$_qd" ] && continue
+        case "$_q4" in ''|*[!0-9]*) _q4=0 ;; esac; _fq=$((_fq + _q4))
+      done < "$TGS_W/q"
+    fi
+    _ftot=$((_fseal + _fpend + _fq)); [ "$_ftot" -ge "$_fup" ] || _ftot="$_fup"
+    _fpm=1000; [ "$_ftot" -gt 0 ] && _fpm=$((_fup / ((_ftot + 999) / 1000)))
+    [ "$_fpm" -le 1000 ] || _fpm=1000
+    _fpct=$((55 + 44 * _fpm / 1000))
+    _frate=""; _feta=""; _fnow="$(date +%s)"
+    if [ "$_ft0" != 0 ] && [ "$_fup" -gt 0 ] && [ "$_fnow" -gt "$_ft0" ]; then
+      _fkps=$((_fup / (_fnow - _ft0))); [ "$_fkps" -gt 0 ] || _fkps=1
+      _frate="$(tgs_rate "$_fkps")"
+      _feta="$(tgs_dur $(( (_ftot - _fup) / _fkps )))"
+    fi
+    command -v progx >/dev/null 2>&1 && progx "$_fpct" transfer "${PKG:-}" "$_frate" "$_feta" 0 0 "$(tgs_mib "$_fup") / $(tgs_mib "$_ftot")"
+    sleep 2
+  done
+  wait "$TGS_PID" 2>/dev/null
+  _tr="$(cat "$TGS_W/rc" 2>/dev/null)"; TGS_PID=""; TGS_DRAIN=0
+  rm -rf "$TGS_W"
+  [ "$_tr" = 0 ]
+}
+tgs_rate() {   # <KiB/s> -> "850 KiB/s" | "4.2 MiB/s" (no awk on toybox)
+  if [ "$1" -lt 1024 ]; then printf '%s KiB/s' "$1"
+  else printf '%s.%s MiB/s' $(($1 / 1024)) $(($1 % 1024 * 10 / 1024)); fi
+}
+tgs_abort() {
+  [ -n "${TGS_PID:-}" ] || return 0
+  if command -v _killtree >/dev/null 2>&1; then _killtree "$TGS_PID"; else kill "$TGS_PID" 2>/dev/null; fi
+  wait "$TGS_PID" 2>/dev/null; TGS_PID=""; rm -rf "$TGS_W" "$TG_STATE/par.$OPID".pk* 2>/dev/null
+}
+tgs_consumer() {   # <dir> <name> <pkg>; background
+  _kd="$1"; _kn="$2"; _kp="$3"; _kw="$TGS_W"; TGI_PROGF="$_kw/prog"
+  echo 0 > /proc/self/oom_score_adj 2>/dev/null
+  tgi_lock || { tgi_log "lock busy"; echo 1 > "$_kw/rc"; exit 1; }
+  if [ -z "$DPATH" ]; then tg_cmd init-storage >/dev/null 2>&1
+  else case "$DPATH" in *[!0-9-]*) tg_cmd init-storage --title "$DPATH" >/dev/null 2>&1 ;;
+                         *) tg_cmd init-storage --channel-id "$DPATH" >/dev/null 2>&1 ;; esac; fi
+  if ! tgi_remote "$_kw"; then tgi_log "list-remote failed"; tgi_unlock; echo 1 > "$_kw/rc"; exit 1; fi
+  tgi_index_sync "$_kw" "$_kp"
+  _ki=0; _krc=0
+  while :; do
+    [ -n "${TGS_PARENT:-}" ] && ! kill -0 "$TGS_PARENT" 2>/dev/null && { _krc=1; break; }
+    _kl="$(sed -n "$((_ki + 1))p" "$_kw/q")"
+    if [ -z "$_kl" ]; then
+      if [ -f "$_kw/end" ] && [ "$(grep -c . "$_kw/q")" -le "$_ki" ]; then break; fi
+      sleep 1; continue
+    fi
+    set -f; set -- $_kl; set +f
+    _kf="$1"; _kc="$2"; _ks="$3"; [ "$_kc" = - ] && _kc=""; [ "$_ks" = - ] && _ks=""
+    if ! tgi_entry_ok "$_kd/$_kf" || ! tgi_file "$_kw" "$_kd/$_kf" "$_kf" "$_kc" "$_ks"; then
+      tgi_log "chunking failed $_kf"; _krc=1; break
+    fi
+    printf '%s\n' "$_kf" >> "$_kw/done.lst"
+    # remote-only: the archive is fully captured (literal bytes + chunk packs), free its space now
+    [ "${TGS_RM:-0}" = 1 ] && rm -f "$_kd/$_kf"
+    _ki=$((_ki + 1)); echo "$_ki" > "$_kw/qdone"; tgi_progress
+  done
+  if [ "$_krc" = 0 ]; then tgi_rest "$_kw" "$_kd" || _krc=1; fi
+  TGI_CHDONE=1; tgi_progress
+  if [ "$_krc" = 0 ]; then tgi_seal "$_kw" "$_kn" || _krc=1
+  else tgi_pack_reap "$_kw" all; fi
+  tgi_unlock
+  echo "$_krc" > "$_kw/rc"; exit "$_krc"
 }
 
 # ---- GC / retention ----
