@@ -1,9 +1,9 @@
 {
-  "version": "v1.23.1",
-  "versionCode": 102301,
-  "zipUrl": "https://github.com/ash-iir/VD-Backup/releases/download/v1.23.1/VD-Backup-v1.23.1-armeabi-v7a-full.zip",
+  "version": "v1.24",
+  "versionCode": 102400,
+  "zipUrl": "https://github.com/ash-iir/VD-Backup/releases/download/v1.24/VD-Backup-v1.24-armeabi-v7a-full.zip",
   "changelog": "https://raw.githubusercontent.com/ash-iir/VD-Backup/main/CHANGELOG.md",
-  "notes": "",
-  "size": 61592854,
-  "sha256": "4325d74eed4b967ed437958bd5331758d5be81fc85b66bd2f0bb4c29e51a4968"
+  "notes": "Telegram: only modes valid for each destination are shown (Telegram = Full only); backups start uploading almost instantly with streaming packs; progress shows MB, speed and ETA; lower CPU/IO priority and lighter compression for uploads. Existing backups stay restorable.",
+  "size": 61614837,
+  "sha256": "760a097947325cc609dd55f758d2d2f366d6dbc5c9f18bf291ec83835151fedd"
 }

@@ -1,9 +1,9 @@
 {
-  "version": "v1.23.1",
-  "versionCode": 102301,
-  "zipUrl": "https://github.com/ash-iir/VD-Backup/releases/download/v1.23.1/VD-Backup-v1.23.1-x86_64-full.zip",
+  "version": "v1.24",
+  "versionCode": 102400,
+  "zipUrl": "https://github.com/ash-iir/VD-Backup/releases/download/v1.24/VD-Backup-v1.24-x86_64-full.zip",
   "changelog": "https://raw.githubusercontent.com/ash-iir/VD-Backup/main/CHANGELOG.md",
-  "notes": "",
-  "size": 72602140,
-  "sha256": "d149375884dcb632bde09b6f376a74bf811f0b55968e9da2770fb0fbd9aa3c8a"
+  "notes": "Telegram: only modes valid for each destination are shown (Telegram = Full only); backups start uploading almost instantly with streaming packs; progress shows MB, speed and ETA; lower CPU/IO priority and lighter compression for uploads. Existing backups stay restorable.",
+  "size": 72624114,
+  "sha256": "5abaf83694bbe727d87fd6cf7a4f6ee4ebdc81984ef7e01a317af0c7409b3011"
 }
