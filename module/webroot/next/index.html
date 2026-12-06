@@ -568,6 +568,7 @@
             <option value="snapshot" data-i18n="opt_mode_snapshot">Snapshot (restic)</option>
             <option value="mirror" data-i18n="opt_mode_mirror">Mirror (sync)</option>
           </select>
+          <div class="nx-hint" id="set-mode-hint" data-i18n="hint_mode_dest">Only the modes the default destination supports are shown.</div>
         </div>
         <div class="nx-2col">
           <div class="field">
@@ -584,6 +585,7 @@
               <option value="zstd:19" data-i18n="opt_comp_zstd_max">zstd (max)</option>
               <option value="gzip" data-i18n="opt_comp_gzip">gzip (compatible)</option>
             </select>
+            <div class="nx-hint" id="set-comp-tg-hint" hidden data-i18n="hint_comp_tg_inc">Incremental Telegram backups pack and compress the upload themselves, so app backups to Telegram do not use this setting.</div>
           </div>
         </div>
         <div class="field">
@@ -978,6 +980,14 @@
       <div class="field">
         <label for="backup-dest" data-i18n="ui_backup_dest">Destination</label>
         <select id="backup-dest"></select>
+      </div>
+      <div class="field" id="backup-mode-row">
+        <label for="backup-mode" data-i18n="ui_backup_mode">Backup mode</label>
+        <select id="backup-mode">
+          <option value="full" data-i18n="opt_mode_full">Full (tar.zst)</option>
+          <option value="snapshot" data-i18n="opt_mode_snapshot">Snapshot (restic)</option>
+          <option value="mirror" data-i18n="opt_mode_mirror">Mirror (sync)</option>
+        </select>
       </div>
       <div class="notice warn" id="backup-ssaid-row">
         <label class="notice-toggle">

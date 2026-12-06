@@ -217,6 +217,16 @@ pct_dec() {   # <s> ; decodes %HH escapes, the rest is kept as typed
 }
 ok()   { printf '{"ok":true,%s}\n'  "$1"; }
 err()  { printf '{"ok":false,"code":"%s","message":"%s"}\n' "$1" "$(jstr "$2")"; }
+# Backup modes a destination type can run, first = fallback. Same map as dest_modes in worker.sh
+# (which enforces it at run time) and DEST_CAPS in scripts.js (which filters the UI).
+dest_modes() {   # <type>
+  case "$1" in
+    local|rclone)    echo "full mirror" ;;
+    restic)          echo "snapshot" ;;
+    gdrive|telegram) echo "full" ;;
+    *)               echo "full" ;;
+  esac
+}
 
 new_opid() { printf 'op-%s-%s' "$(date +%s)" "$$"; }
 
@@ -1416,7 +1426,8 @@ EOF
     for f in "$STATE/dests"/*.json; do
       [ -f "$f" ] || continue
       [ "$first" = 1 ] || printf ','; first=0
-      "$JQ" -c '.' "$f" 2>/dev/null
+      # modes: the backup modes this destination can run (the UI offers only these)
+      "$JQ" -c --arg m "$(dest_modes "$("$JQ" -r '.type // "local"' "$f" 2>/dev/null)")" '. + {modes: ($m | split(" "))}' "$f" 2>/dev/null
     done
     printf ']}\n' ;;
 
@@ -1605,6 +1616,14 @@ EOF
     [ -z "$bad" ] || { err ERR_JOB_PKG "invalid package name in job"; exit 0; }
     action="$(printf '%s' "$j" | "$JQ" -r '.action // "backup"' 2>/dev/null)"
     case "$action" in backup|restore) : ;; *) err ERR_JOB_ACTION "action must be backup or restore"; exit 0 ;; esac
+    # a backup job may only use a mode its destination can run (e.g. no Snapshot to Telegram)
+    if [ "$action" = backup ] && [ "$(printf '%s' "$j" | "$JQ" -r '.kind // "apps"' 2>/dev/null)" != files ]; then
+      _jm="$(printf '%s' "$j" | "$JQ" -r '.mode // "full"' 2>/dev/null)"; _jd="$(printf '%s' "$j" | "$JQ" -r '.dest // "local"' 2>/dev/null)"
+      case "$_jd" in */*|..*) err ERR_JOB_DEST "invalid destination"; exit 0 ;; esac
+      _jt=local; [ -f "$STATE/dests/$_jd.json" ] && _jt="$("$JQ" -r '.type // "local"' "$STATE/dests/$_jd.json" 2>/dev/null)"
+      case " $(dest_modes "$_jt") " in *" $_jm "*) : ;; *)
+        err ERR_MODE_DEST "the $_jt destination $_jd can not run a $_jm backup (it supports: $(dest_modes "$_jt"))"; exit 0 ;; esac
+    fi
     mkdir -p "$STATE/jobs"; chmod 700 "$STATE/jobs" 2>/dev/null
     old_last=0
     [ -f "$STATE/jobs/$id.json" ] && old_last="$("$JQ" -r '.last_run // 0' "$STATE/jobs/$id.json" 2>/dev/null)"

@@ -130,7 +130,7 @@ destinations (`rclone`/`restic`/ssh) talk to the network.
 | `rclone-list` | `{dest}` | `{ok,dest,backups:[{dest,rref,package,tsvc}]}`, Full backups stored remote-only on an rclone destination (`dest` is the destination id, `rref` is `<pkg>/<ts_vc>`) |
 | `rclone-pull` | `{dest,rref}` | `{ok,opid}` download an rclone remote-only backup into local storage (detached), it then restores via the normal `restore` flow |
 | `rclone-delete` | `{dest,rref}` | `{ok,deleted}` delete one backup from an rclone remote, `rref` must be exactly `<pkg>/<ts_vc>` |
-| `dests-list` / `dest-add` / `dest-test` / `dest-del` | `{id,type,...}` | destination management |
+| `dests-list` / `dest-add` / `dest-test` / `dest-del` | `{id,type,...}` | destination management; each `dests-list` entry carries `modes`, the backup modes that destination can run (`local`/`rclone`: full, mirror; `restic`: snapshot; `telegram`/`gdrive`: full) |
 | `remote-add` / `remote-list` / `remote-del` | `{name,backend,params:{...}}` | rclone remote management (creates the `rclone.conf` entry a `type:"rclone"` dest points to), `backend` may be any rclone backend, no whitelist |
 | `remote-authorize` | `{backend}` | `{ok:true,url}` (the engine already opened the phone browser to that consent URL via an Android VIEW intent) or `{ok:false,code:"ERR_AUTHORIZE"}`. Runs `rclone authorize <backend>` on a local callback server (`127.0.0.1:53682`) for on-device OAuth. |
 | `remote-authorize-poll` | `{}` | `{ok:true,done:false,url}` while waiting, `{ok:true,done:true,token}` once the user consented (the `token` to pass to `remote-add`), or `{ok:false,code:"ERR_AUTHORIZE"}`. |
@@ -241,6 +241,8 @@ A schedule job picks **one** target and an **action**:
   "days": [1,2,3,4,5]             // gate: only run on these weekdays (0=Sunday)
 }
 ```
+
+The `mode` must be one the job's destination can run (see `modes` in `dests-list`), else `schedule-set` returns `ERR_MODE_DEST`. A `backup` whose `mode` the destination can not run (an older job, a stale default) falls back to the destination's first mode and logs it.
 
 Give exactly **one** of `package`, `packages` or `all` for the target. A `backup` job
 keeps the usual `mode`/`dest`/`keep`/`items`. A `restore` job (`action: "restore"`)

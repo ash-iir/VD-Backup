@@ -1023,6 +1023,7 @@ function openAppBackups(pkg, label) {
 
 // --- destinations -------------------------------------------------------
 var DESTS = [];
+var DESTS_LOADED = false;   // until dests-list answers, a destination's type is unknown: filter nothing
 var REMOTES = [];
 function renderDests(list) {
   var ul = $("#destlist"); ul.innerHTML = "";
@@ -1039,7 +1040,7 @@ function renderDests(list) {
   fillDestSelect();
 }
 function loadDests() {
-  helper("dests-list").then(function (r) { DESTS = (r && r.dests) ? r.dests : []; renderDests(DESTS); });
+  helper("dests-list").then(function (r) { DESTS = (r && r.dests) ? r.dests : []; DESTS_LOADED = true; renderDests(DESTS); });
   loadRemotes();
   syncDestFields();
 }
@@ -1280,7 +1281,49 @@ function fillDestOptions(sel, value) {
   });
   sel.value = value || "local";
 }
-function fillDestSelect() { fillDestOptions($("#set-dest"), CFG.default_dest); }
+function fillDestSelect() {
+  fillDestOptions($("#set-dest"), CFG.default_dest);
+  if (syncSettingsCaps() && SETTINGS_LOADED) saveSettings();   // a saved mode the default destination can not run was switched
+}
+
+// --- destination capabilities -----------------------------------------------
+// The backup modes each destination type can run; the first one is the fallback. Same map as
+// dest_modes in helper.sh/worker.sh: dests-list reports it per destination (d.modes) and the
+// worker falls back to it at run time, so this table only covers an older engine and "local".
+var DEST_CAPS = { local: ["full", "mirror"], rclone: ["full", "mirror"], restic: ["snapshot"], gdrive: ["full"], telegram: ["full"] };
+function destType(id) { var d = (!id || id === "local") ? null : destById(id); return d ? (d.type || "local") : "local"; }
+function destModes(id) {
+  if (id && id !== "local" && !DESTS_LOADED) return ["full", "snapshot", "mirror"];
+  var d = (!id || id === "local") ? null : destById(id);
+  if (d && d.modes && d.modes.length) return d.modes;
+  return DEST_CAPS[destType(id)] || ["full"];
+}
+// Offer only the modes <destId> can run in <sel>; a choice it can not run moves to its first valid
+// mode. Returns true when the value changed.
+function filterModeSelect(sel, destId) {
+  if (!sel) return false;
+  var ok = destModes(destId), changed = false;
+  Array.prototype.forEach.call(sel.options, function (o) { var on = ok.indexOf(o.value) >= 0; o.hidden = !on; o.disabled = !on; });
+  if (ok.indexOf(sel.value) < 0) { sel.value = ok[0]; changed = true; }
+  if (sel._segSync) sel._segSync();
+  return changed;
+}
+// Settings > Backup defaults: modes follow the default destination, compression only shows for
+// Full (Snapshot/Mirror never compress), with a note when incremental Telegram ignores it, and
+// the Telegram-only settings only show when a Telegram destination exists.
+function syncSettingsCaps() {
+  var ms = $("#set-mode"), ds = $("#set-dest"); if (!ms || !ds) return false;
+  var changed = filterModeSelect(ms, ds.value);
+  var cs = $("#set-comp"), cf = cs && cs.closest(".field");
+  if (cf) cf.hidden = ms.value !== "full";
+  var th = $("#set-comp-tg-hint");
+  if (th) th.hidden = !(ms.value === "full" && destType(ds.value) === "telegram" && CFG.tg_incremental !== false);
+  var hasTg = destType(ds.value) === "telegram" || DESTS.some(function (d) { return d.type === "telegram"; });
+  ["#set-tg-parallel", "#set-tg-incremental", "#set-tg-inc-keep"].forEach(function (id) {
+    var e = $(id), f = e && (e.closest(".field") || e.closest("label")); if (f) f.hidden = !hasTg;
+  });
+  return changed;
+}
 function syncDestFields() {
   var type = $("#d-type").value;
   var set = function (sel, on) { var e = $(sel); if (e) e.style.display = on ? "" : "none"; };
@@ -1689,6 +1732,13 @@ function openBackupModal(pkg, label) {
     $("#backup-title").textContent = label || pkg;
     pass.value = "";
     fillDestOptions($("#backup-dest"), CFG.default_dest);   // per-backup destination, defaults to the default
+    // per-backup mode, defaults to the default mode, limited to what the chosen destination can run
+    var modeSel = $("#backup-mode");
+    if (modeSel) {
+      modeSel.value = CFG.default_mode || "full";
+      filterModeSelect(modeSel, $("#backup-dest").value);
+      $("#backup-dest").onchange = function () { filterModeSelect(modeSel, this.value); };
+    }
     // pre-fill the item ticks: a per-app override (set in Settings) is the default here;
     // a single backup stays editable. Reset to full, then apply the app's override if any.
     var _ov = (CFG.app_items || {})[pkg];
@@ -1715,6 +1765,7 @@ function openBackupModal(pkg, label) {
         if (enc && !havePass && !pass.value) { pass.focus(); return; }   // require only when nothing is stored
         var destSel = $("#backup-dest");
         done({ items: items, password: (enc && !havePass) ? pass.value : null, dest: destSel ? destSel.value : null,
+               mode: $("#backup-mode") ? $("#backup-mode").value : null,
                ssaid: !!($("#backup-ssaid") && $("#backup-ssaid").checked),
                verify: $("#bi-verify").checked, dry_run: $("#bi-dryrun").checked });
       };
@@ -1727,7 +1778,7 @@ function openBackupModal(pkg, label) {
 function backupArgs(pkg, res, manual) {
   var args = {
     package: pkg, user: activeUser,
-    mode: CFG.default_mode || "full", dest: res.dest || CFG.default_dest || "local",
+    mode: res.mode || CFG.default_mode || "full", dest: res.dest || CFG.default_dest || "local",
     items: res.items, ssaid: (res.ssaid != null ? !!res.ssaid : !!CFG.ssaid), netpolicy: !!CFG.app_netpolicy, verify: res.verify, dry_run: res.dry_run
   };
   if (manual) args.manual = true;   // single interactive backup: keep the user's exact ticks (skip per-app override)
@@ -2008,6 +2059,8 @@ function loadSchedule() {
     dest.innerHTML = "";
     var o0 = document.createElement("option"); o0.value = "local"; o0.textContent = "local"; dest.appendChild(o0);
     DESTS.forEach(function (d) { if (d.id === "local") return; var o = document.createElement("option"); o.value = d.id; o.textContent = d.id; dest.appendChild(o); });
+    dest.onchange = function () { filterModeSelect($("#job-mode"), dest.value); };
+    filterModeSelect($("#job-mode"), dest.value);
   }
   buildDayToggles();
   buildJobUsers();
@@ -2436,7 +2489,12 @@ function loadSettings() {
   if (ds) { var pct = Math.round(getDensity() * 100); ds.value = pct; updateDensityLabel(pct); }
   buildAccentSwatches();
   syncSegments();
+  // a saved default mode the default destination can not run (e.g. Snapshot with Telegram) was
+  // switched to a valid one above; store it so scheduled and automatic runs agree with the screen
+  SETTINGS_LOADED = true;
+  if (DESTS_LOADED && (syncSettingsCaps() || ($("#set-mode") && CFG.default_mode && CFG.default_mode !== $("#set-mode").value))) saveSettings();
 }
+var SETTINGS_LOADED = false;
 function saveSettings() {
   var _prevLang = CFG.language;
   CFG.compression = $("#set-comp").value;
@@ -2445,6 +2503,7 @@ function saveSettings() {
   CFG.ssaid = $("#set-ssaid").checked;
   CFG.app_netpolicy = $("#set-app-netpolicy").checked;
   if ($("#set-relaunch")) CFG.relaunch_apps = $("#set-relaunch").checked;
+  syncSettingsCaps();   // the destination may have changed: keep the mode valid for it
   CFG.default_mode = $("#set-mode").value;
   CFG.default_dest = $("#set-dest").value;
   if ($("#set-staging")) CFG.staging_dir = $("#set-staging").value.trim();
@@ -3353,6 +3412,9 @@ function segmentize(sel) {
   var buttons = [];
   function setActive() {
     buttons.forEach(function (b) {
+      var opt = null;
+      Array.prototype.forEach.call(sel.options, function (o) { if (o.value === b.dataset.val) opt = o; });
+      b.hidden = !!(opt && opt.hidden);   // options a destination can not run (filterModeSelect)
       var on = b.dataset.val === sel.value;
       b.classList.toggle("on", on);
       b.setAttribute("aria-checked", on ? "true" : "false");
