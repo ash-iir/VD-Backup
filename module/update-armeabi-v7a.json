@@ -1,9 +1,9 @@
 {
-  "version": "v1.24",
-  "versionCode": 102400,
-  "zipUrl": "https://github.com/ash-iir/VD-Backup/releases/download/v1.24/VD-Backup-v1.24-armeabi-v7a-full.zip",
+  "version": "v1.24.1",
+  "versionCode": 102401,
+  "zipUrl": "https://github.com/ash-iir/VD-Backup/releases/download/v1.24.1/VD-Backup-v1.24.1-armeabi-v7a-full.zip",
   "changelog": "https://raw.githubusercontent.com/ash-iir/VD-Backup/main/CHANGELOG.md",
-  "notes": "Telegram: only modes valid for each destination are shown (Telegram = Full only); backups start uploading almost instantly with streaming packs; progress shows MB, speed and ETA; lower CPU/IO priority and lighter compression for uploads. Existing backups stay restorable.",
-  "size": 61614837,
-  "sha256": "760a097947325cc609dd55f758d2d2f366d6dbc5c9f18bf291ec83835151fedd"
+  "notes": "Binary refresh: the bundled, pre-compiled upstream tools (rclone, restic, tar, ...) were updated to their latest versions. No app or feature changes from the previous release; per-binary source and SHA-256 are in bin/<abi>/PROVENANCE.json (see docs/BINARIES.md).",
+  "size": 61615822,
+  "sha256": "34bc880f1b365ab27b5a5049e2fc228d4d1198af9ba20bef2740a11860824ceb"
 }

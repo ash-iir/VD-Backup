@@ -1,9 +1,9 @@
 {
-  "version": "v1.24",
-  "versionCode": 102400,
-  "zipUrl": "https://github.com/ash-iir/VD-Backup/releases/download/v1.24/VD-Backup-v1.24-x86_64-full.zip",
+  "version": "v1.24.1",
+  "versionCode": 102401,
+  "zipUrl": "https://github.com/ash-iir/VD-Backup/releases/download/v1.24.1/VD-Backup-v1.24.1-x86_64-full.zip",
   "changelog": "https://raw.githubusercontent.com/ash-iir/VD-Backup/main/CHANGELOG.md",
-  "notes": "Telegram: only modes valid for each destination are shown (Telegram = Full only); backups start uploading almost instantly with streaming packs; progress shows MB, speed and ETA; lower CPU/IO priority and lighter compression for uploads. Existing backups stay restorable.",
-  "size": 72624114,
-  "sha256": "5abaf83694bbe727d87fd6cf7a4f6ee4ebdc81984ef7e01a317af0c7409b3011"
+  "notes": "Binary refresh: the bundled, pre-compiled upstream tools (rclone, restic, tar, ...) were updated to their latest versions. No app or feature changes from the previous release; per-binary source and SHA-256 are in bin/<abi>/PROVENANCE.json (see docs/BINARIES.md).",
+  "size": 72625110,
+  "sha256": "9489fd820244b1651a327fd4e839d5df68346717844b3a0581b07648a2e8eb90"
 }
