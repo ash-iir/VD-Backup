@@ -1,9 +1,9 @@
 {
-  "version": "v1.24.2",
-  "versionCode": 102402,
-  "zipUrl": "https://github.com/ash-iir/VD-Backup/releases/download/v1.24.2/VD-Backup-v1.24.2-universal-full.zip",
+  "version": "v1.24.3",
+  "versionCode": 102403,
+  "zipUrl": "https://github.com/ash-iir/VD-Backup/releases/download/v1.24.3/VD-Backup-v1.24.3-universal-full.zip",
   "changelog": "https://raw.githubusercontent.com/ash-iir/VD-Backup/main/CHANGELOG.md",
   "notes": "Binary refresh: the bundled, pre-compiled upstream tools (rclone, restic, tar, ...) were updated to their latest versions. No app or feature changes from the previous release; per-binary source and SHA-256 are in bin/<abi>/PROVENANCE.json (see docs/BINARIES.md).",
-  "size": 266693033,
-  "sha256": "0e65dbfd78e6eb1591d3cdaa6fc7b8c84dc6ea8c46c2305611dc39ed544fc40d"
+  "size": 266718786,
+  "sha256": "288272b4f9e67a78c5e9f92a40c3e78076d4ccef4c15d09b09405995ebdf402e"
 }

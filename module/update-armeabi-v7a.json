@@ -1,9 +1,9 @@
 {
-  "version": "v1.24.2",
-  "versionCode": 102402,
-  "zipUrl": "https://github.com/ash-iir/VD-Backup/releases/download/v1.24.2/VD-Backup-v1.24.2-armeabi-v7a-full.zip",
+  "version": "v1.24.3",
+  "versionCode": 102403,
+  "zipUrl": "https://github.com/ash-iir/VD-Backup/releases/download/v1.24.3/VD-Backup-v1.24.3-armeabi-v7a-full.zip",
   "changelog": "https://raw.githubusercontent.com/ash-iir/VD-Backup/main/CHANGELOG.md",
   "notes": "Binary refresh: the bundled, pre-compiled upstream tools (rclone, restic, tar, ...) were updated to their latest versions. No app or feature changes from the previous release; per-binary source and SHA-256 are in bin/<abi>/PROVENANCE.json (see docs/BINARIES.md).",
-  "size": 61486539,
-  "sha256": "53ffe920fbb7be63659b7bb70644e4d957930c584da30fe754eef321f3fea2f7"
+  "size": 61491566,
+  "sha256": "99b818e2b4c3d0444ae00e48728feb3fea10fdc0100798778642e6a5222946e2"
 }
